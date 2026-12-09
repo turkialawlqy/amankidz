@@ -128,11 +128,11 @@ class PlayerActivity : ComponentActivity() {
             override fun intro() = introFor(index)
             override fun hasTracks() = TrackPrefs.hasChoices(player)
             override fun onTracks() = TrackPrefs.showDialog(this@PlayerActivity, player) { controls.refresh() }
-            override fun canDownload() = !com.turkialawlqy.aman.yt.XtMedia.isXtId(currentVideoId) ||
+            override fun canDownload() = OfflineDownloader.downloadsAllowed() && (!com.turkialawlqy.aman.yt.XtMedia.isXtId(currentVideoId) ||
                 // من مكتبة الاشتراك: يتحمّل ويبقى محفوظ لين تحذفه
                 Regex("^x[sve]:").containsMatchIn(itemIds?.getOrNull(index) ?: sourceItemId ?: "") ||
                 // من الاشتراك: يتحمّل لو انضاف للمحتوى من اللوحة (مو من تصفح مكتبة الاشتراك)
-                (TvRepository.state.value as? TvState.Ready)?.items?.any { it.youtubeId == currentVideoId } == true
+                (TvRepository.state.value as? TvState.Ready)?.items?.any { it.youtubeId == currentVideoId } == true)
         })
         // زر عائم أبيض: "تخطي المقدمة" / "الحلقة التالية"
         // "تخطى المقدمة": كبسولة فاتحة بنص غامق (مثل منصات البث)
@@ -730,6 +730,10 @@ class PlayerActivity : ComponentActivity() {
     private fun downloadNow() {
         val vid = currentVideoId ?: return
         val src = itemIds?.getOrNull(index) ?: sourceItemId
+        if (!OfflineDownloader.downloadsAllowed()) {
+            showNotice("التحميل متوقف من الإعدادات", 4000)
+            return
+        }
         val ok = OfflineDownloader.requestNow(VideoMeta(vid, currentTitle, currentThumb, urls[index], src))
         showNotice(if (ok) "بدأ التنزيل — تتابع النسبة من الإعدادات" else "الفيديو محفوظ أصلاً", 4000)
         controls.refresh()
