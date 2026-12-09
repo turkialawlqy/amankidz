@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,13 +71,101 @@ object Hub {
     const val BRAND = "سنا TV"
     const val TAGLINE = "Smart IPTV"
 
-    val Bg = Color(0xFF0C111D)
-    val Rail = Color(0xFF111827)
-    val Card = Color(0xFF182033)
-    val Card2 = Color(0xFF222C44)
-    val Pink = Color(0xFFE23C7E)
-    val Purple = Color(0xFF8B5CF6)
-    val Dim = Color(0xFF98A2B8)
+    // ثيم السينما: زجاج شفاف وأبيض بدل الوردي والبنفسجي
+    private val glass get() = AppThemes.current.glass
+    val Bg: Color get() = if (glass) AppThemes.current.background else Color(0xFF0C111D)
+    val Rail: Color get() = if (glass) Color(0x14FFFFFF) else Color(0xFF111827)
+    val Card: Color get() = if (glass) Color(0x1FFFFFFF) else Color(0xFF182033)
+    val Card2: Color get() = if (glass) Color(0x33FFFFFF) else Color(0xFF222C44)
+    val Pink: Color get() = if (glass) Color.White else Color(0xFFE23C7E)
+    val Purple: Color get() = if (glass) Color.White else Color(0xFF8B5CF6)
+    val Dim: Color get() = if (glass) Color(0xFFA1A1AA) else Color(0xFF98A2B8)
+}
+
+// ------------------------------------------------------------------ سينما: التبويبات فوق
+
+/** شريط السينما: الاسم يمين، التبويبات بالنص داخل كبسولة زجاجية، والبحث والإعدادات والملف يسار */
+@Composable
+internal fun GlassTopBar(
+    nav: List<HubNav>,
+    tab: String,
+    profile: ChildProfile?,
+    remainingLabel: String?,
+    onSearch: (() -> Unit)?,
+    onSettings: () -> Unit,
+    onProfile: (() -> Unit)?,
+) {
+    Box(Modifier.fillMaxWidth().padding(start = 40.dp, end = 40.dp, top = 22.dp, bottom = 4.dp)) {
+        Text(Hub.BRAND, color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.Black, maxLines = 1,
+            modifier = Modifier.align(Alignment.CenterStart))
+        LazyRow(
+            Modifier.align(Alignment.Center).widthIn(max = 820.dp).focusRestorer()
+                .clip(RoundedCornerShape(50)).background(Color(0x1FFFFFFF)).padding(5.dp),
+            horizontalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            itemsIndexed(nav, key = { _, n -> n.key }) { _, n -> GlassTab(n.label, n.key == tab, n.onClick) }
+        }
+        Row(Modifier.align(Alignment.CenterEnd), verticalAlignment = Alignment.CenterVertically) {
+            StatusArea(remainingLabel)
+            Spacer(Modifier.width(14.dp))
+            if (onSearch != null) { HubRoundIcon("search", "بحث", onSearch); Spacer(Modifier.width(10.dp)) }
+            HubRoundIcon("settings", "الإعدادات", onSettings)
+            if (onProfile != null) {
+                Spacer(Modifier.width(10.dp))
+                if (profile != null) HubRoundText(profile.avatar, onProfile) else HubRoundIcon("profile", "الملف", onProfile)
+            }
+        }
+    }
+}
+
+@Composable
+private fun GlassTab(label: String, selected: Boolean, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(50)
+    val bg by androidx.compose.animation.animateColorAsState(
+        when { focused -> Color.White; selected -> Color(0x40FFFFFF); else -> Color.Transparent }, label = "tabBg",
+    )
+    Box(
+        Modifier
+            .tvLift(focused, shape, scaleTo = 1.08f)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .background(bg)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
+            .padding(horizontal = 18.dp, vertical = 8.dp),
+    ) {
+        Text(
+            label,
+            color = when { focused -> Color(0xFF0A0A0E); selected -> Color.White; else -> Color(0xCCFFFFFF) },
+            fontSize = 16.sp,
+            fontWeight = if (selected || focused) FontWeight.Bold else FontWeight.Medium,
+            maxLines = 1,
+        )
+    }
+}
+
+/** صورة تتحرك ببطء (تكبير وانزلاق خفيف) — تعطي البنر حياة بدون ما تزعج */
+@Composable
+internal fun KenBurnsImage(model: String?, modifier: Modifier = Modifier) {
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "kb")
+    val k by t.animateFloat(
+        0f, 1f,
+        androidx.compose.animation.core.infiniteRepeatable(
+            androidx.compose.animation.core.tween(18_000, easing = androidx.compose.animation.core.LinearEasing),
+            androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "kbT",
+    )
+    androidx.compose.animation.Crossfade(model, modifier, animationSpec = androidx.compose.animation.core.tween(600), label = "kbImg") { img ->
+        coil3.compose.AsyncImage(
+            model = img, contentDescription = null, contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                val sc = 1.04f + 0.08f * k
+                scaleX = sc; scaleY = sc
+                translationX = (k - 0.5f) * size.width * 0.03f
+            },
+        )
+    }
 }
 
 // ------------------------------------------------------------------ القائمة الجانبية
@@ -243,7 +333,9 @@ internal fun HubHomePage(
     LaunchedEffect(heroes.isNotEmpty()) {
         if (heroes.isNotEmpty() && BrowseMemory.lastPoster?.startsWith("hub:") != true) { delay(60); runCatching { heroFocus.requestFocus() } }
     }
-    LazyColumn(modifier, contentPadding = PaddingValues(start = 28.dp, end = 36.dp, top = 8.dp, bottom = 48.dp)) {
+    val glass = AppThemes.current.glass
+    LazyColumn(modifier, contentPadding = if (glass) PaddingValues(start = 40.dp, end = 40.dp, bottom = 48.dp)
+        else PaddingValues(start = 28.dp, end = 36.dp, top = 8.dp, bottom = 48.dp)) {
         item("hero") {
             if (heroes.isNotEmpty()) HubHero(heroes, heroFocus, onPlay = { open(it, it.type) }, onInfo = { open(it, it.type) })
             else Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(16.dp)).background(Hub.Card), contentAlignment = Alignment.Center) {
@@ -254,7 +346,7 @@ internal fun HubHomePage(
         val lr = liveRow
         if (!lr.isNullOrEmpty()) item("live") {
             HubSection("البث المباشر حالياً")
-            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = if (AppThemes.current.glass) 18.dp else 6.dp)) {
                 itemsIndexed(lr, key = { _, c -> c.id }) { i, c ->
                     HubChannelCard(c, libraries) { com.turkialawlqy.aman.player.LivePlayerActivity.start(context, lr, i) }
                 }
@@ -262,7 +354,7 @@ internal fun HubHomePage(
         }
         if (followed.isNotEmpty()) item("follows") {
             HubSection("مسلسلات تتابعها")
-            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = if (AppThemes.current.glass) 18.dp else 6.dp)) {
                 itemsIndexed(followed, key = { _, x -> "f:${x.sourceId}:${x.id}" }) { _, x ->
                     HubPoster(x, "f", busy == x.id, libraries) { open(x, "series") }
                 }
@@ -272,7 +364,7 @@ internal fun HubHomePage(
         val mv = movies
         if (!mv.isNullOrEmpty()) item("movies") {
             HubSection("أحدث الأفلام")
-            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = if (AppThemes.current.glass) 18.dp else 6.dp)) {
                 itemsIndexed(mv, key = { _, x -> "${x.sourceId}:${x.id}" }) { _, x ->
                     HubPoster(x, "m", busy == x.id, libraries) { open(x, "vod") }
                 }
@@ -281,7 +373,7 @@ internal fun HubHomePage(
         val sr = series
         if (!sr.isNullOrEmpty()) item("series") {
             HubSection("المسلسلات المضافة حديثاً")
-            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = 6.dp)) {
+            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(vertical = if (AppThemes.current.glass) 18.dp else 6.dp)) {
                 itemsIndexed(sr, key = { _, x -> "${x.sourceId}:${x.id}" }) { _, x ->
                     HubPoster(x, "s", busy == x.id, libraries) { open(x, "series") }
                 }
@@ -328,18 +420,57 @@ private fun HubHero(
         while (true) { delay(8000); i = (i + 1) % list.size }
     }
     val x = list[i.coerceIn(0, list.size - 1)]
+    val glass = AppThemes.current.glass
+    if (glass) LaunchedEffect(x) { Ambient.image = x.backdrop ?: x.icon }
+    val heroH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.8f).dp
     Box(
-        Modifier.fillMaxWidth().height(270.dp).clip(RoundedCornerShape(16.dp)).background(Hub.Card)
+        (if (glass) Modifier.bleed(40.dp).height(heroH) else Modifier.fillMaxWidth().height(270.dp).clip(RoundedCornerShape(16.dp)).background(Hub.Card))
             .onFocusChanged { hasFocus = it.hasFocus },
     ) {
+        if (glass) {
+            KenBurnsImage(x.backdrop ?: x.icon, Modifier.fillMaxSize())
+            val bg = AppThemes.current.background
+            Box(Modifier.fillMaxSize().background(Brush.verticalGradient(
+                0f to bg.copy(alpha = 0.35f), 0.2f to Color.Transparent, 0.55f to bg.copy(alpha = 0.15f), 1f to bg)))
+            Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+                0f to bg.copy(alpha = 0.55f), 0.45f to Color.Transparent)))
+        } else {
         coil3.compose.AsyncImage(
             model = x.backdrop ?: x.icon, contentDescription = null, contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
         // طبقة غامقة جهة الكلام عشان ينقرى
         Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(listOf(Color(0xE60C111D), Color(0x990C111D), Color(0x000C111D)))))
+        }
+        if (glass) {
+            Column(Modifier.align(Alignment.BottomStart).padding(start = 40.dp, bottom = 28.dp).width(620.dp)) {
+                Row {
+                    Text(if (x.type == "series") "مسلسل" else "فيلم", color = Color(0xFFD4D4D8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(" · آمن للأطفال", color = Color(0xFF4ADE80), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    listOfNotNull(x.year?.toString(), x.rating?.takeIf { it != "0" }?.let { "★ $it" }).forEach {
+                        Text(" · $it", color = Color(0xFFD4D4D8), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    }
+                }
+                Text(x.name, color = Color.White, fontSize = 46.sp, lineHeight = 56.sp, fontWeight = FontWeight.Black, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
+                if (!x.plot.isNullOrBlank()) Text(x.plot, color = Color(0xE6FFFFFF), fontSize = 17.sp, lineHeight = 26.sp, maxLines = 2,
+                    overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp))
+                Spacer(Modifier.height(20.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    HubPillButton("▶  تشغيل", Color(0xFFE4E4E8), Modifier.focusRequester(focus), dark = true) { onPlay(x) }
+                    HubPillButton("التفاصيل", Color(0x4D3F3F46)) { onInfo(x) }
+                    if (list.size > 1) HubPillButton("‹", Color(0x4D3F3F46)) { i = (i + 1) % list.size }
+                }
+                Row(Modifier.padding(top = 22.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    list.indices.forEach { k ->
+                        Box(Modifier.size(if (k == i) 36.dp else 6.dp, 6.dp).clip(RoundedCornerShape(3.dp))
+                            .background(if (k == i) Color.White else Color(0x66FFFFFF)))
+                    }
+                }
+            }
+        } else {
         Column(Modifier.align(Alignment.CenterStart).padding(start = 30.dp).width(440.dp)) {
-            Text(x.name, color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(x.name, color = Color.White, fontSize = if (glass) 38.sp else 30.sp, fontWeight = FontWeight.Black, maxLines = 2, overflow = TextOverflow.Ellipsis)
             val sub = listOfNotNull(x.year?.toString(), if (x.type == "series") "مسلسل" else "فيلم", x.rating?.takeIf { it != "0" }?.let { "★ $it" }).joinToString(" · ")
             Text(sub, color = Color(0xFFD5DAE5), fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp))
             if (!x.plot.isNullOrBlank()) Text(x.plot, color = Color(0xFFC3C9D6), fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -356,21 +487,34 @@ private fun HubHero(
                     .background(if (k == i) Color.White else Color(0x80FFFFFF)))
             }
         }
+        }
     }
 }
 
+/** يمد العنصر على عرض الشاشة كامل (يلغي الهامش الجانبي للقائمة) */
+internal fun Modifier.bleed(pad: androidx.compose.ui.unit.Dp): Modifier = layout { m, c ->
+    val extra = (pad * 2).roundToPx()
+    val w = c.maxWidth + extra
+    val p = m.measure(c.copy(minWidth = w, maxWidth = w))
+    layout(c.maxWidth, p.height) { p.placeRelative(-pad.roundToPx(), 0) }
+}
+
 @Composable
-private fun HubPillButton(text: String, color: Color, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun HubPillButton(text: String, color: Color, modifier: Modifier = Modifier, dark: Boolean = false, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "pill")
+    val glass = AppThemes.current.glass
+    val shape = RoundedCornerShape(if (glass) 16.dp else 10.dp)
     Box(
-        modifier.graphicsLayer { scaleX = scale; scaleY = scale }
+        modifier.tvLift(focused, shape, scaleTo = 1.07f)
             .onFocusChanged { focused = it.isFocused }
-            .clip(RoundedCornerShape(10.dp))
+            .clip(shape)
             .background(if (focused) Color.White else color)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick)
-            .padding(horizontal = 22.dp, vertical = 11.dp),
-    ) { Text(text, color = if (focused) Color(0xFF111111) else Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+            .padding(horizontal = if (glass) 30.dp else 22.dp, vertical = if (glass) 14.dp else 11.dp),
+    ) {
+        Text(text, color = if (focused || dark) Color(0xFF111111) else Color.White,
+            fontSize = if (glass) 18.sp else 15.sp, fontWeight = FontWeight.Bold)
+    }
 }
 
 /** بطاقة قناة: الشعار + البرنامج الحين + شريط تقدّمه */
@@ -392,18 +536,29 @@ private fun HubChannelCard(c: LiveChannel, libraries: List<IptvSource>, onClick:
             else null
         }
     }
-    val shape = RoundedCornerShape(12.dp)
+    val glass = AppThemes.current.glass
+    val shape = RoundedCornerShape(if (glass) 16.dp else 12.dp)
     Column(
-        Modifier.width(170.dp)
-            .onFocusChanged { focused = it.isFocused }
-            .clip(shape).background(Hub.Card)
-            .then(if (focused) Modifier.border(3.dp, Hub.Purple, shape) else Modifier)
+        Modifier.width(if (glass) 260.dp else 170.dp)
+            .tvLift(focused, shape)
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused && glass && !c.logo.isNullOrBlank()) Ambient.image = c.logo }
+            .clip(shape).background(if (glass && focused) Color(0x47FFFFFF) else Hub.Card)
+            .then(if (focused && !glass) Modifier.border(3.dp, Hub.Purple, shape) else Modifier)
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
     ) {
-        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Hub.Card2), contentAlignment = Alignment.Center) {
+        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(if (glass) Color.Transparent else Hub.Card2), contentAlignment = Alignment.Center) {
             if (c.logo.isNullOrBlank()) Text(c.name, color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 2)
             else coil3.compose.AsyncImage(model = c.logo, contentDescription = c.name, contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize().padding(14.dp))
+                modifier = Modifier.fillMaxSize().padding(if (glass) 26.dp else 14.dp))
+            if (glass) Row(
+                Modifier.align(Alignment.TopEnd).padding(10.dp).clip(RoundedCornerShape(50)).background(Color(0x99000000))
+                    .padding(horizontal = 9.dp, vertical = 3.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(Modifier.size(6.dp).clip(CircleShape).background(Color(0xFFEF4444)))
+                Spacer(Modifier.width(5.dp))
+                Text("مباشر", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
         }
         Column(Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
             Text(now?.title ?: c.name, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

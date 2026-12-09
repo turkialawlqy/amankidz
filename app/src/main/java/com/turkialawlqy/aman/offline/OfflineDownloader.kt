@@ -221,7 +221,10 @@ object OfflineDownloader {
                 OfflineStore.update(videoId) { it.copy(downloaded = true, sources = it.sources + w.sources) }
             }
         }
-        val queue = wanted.filterKeys { OfflineStore.entry(it)?.complete != true }.toList()
+        // "تحميل المحتوى مسبقاً" متوقف من الإعدادات → ولا فيديو جديد يتحمّل (حتى المتابَع وأولوية الأب و"تنزيل")،
+        // والمحفوظ من قبل يبقى زي ما هو
+        val queue = if (!d.autoDownload) emptyList()
+            else wanted.filterKeys { OfflineStore.entry(it)?.complete != true }.toList()
         val done = java.util.concurrent.atomic.AtomicInteger(wanted.size - queue.size)
         val nextIndex = java.util.concurrent.atomic.AtomicInteger(0)
         val stopReason = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -267,6 +270,12 @@ object OfflineDownloader {
             return
         }
         if (pending != null) return
+        if (!d.autoDownload) {
+            val waiting = wanted.size - done.get()
+            setStatus(if (waiting > 0) "التحميل متوقف من الإعدادات" else null)
+            report(_status.value)
+            return
+        }
         setStatus(if (wanted.isEmpty()) null else "تم تحميل ${done.get()} من ${wanted.size}")
         report(_status.value)
     }
@@ -344,10 +353,14 @@ object OfflineDownloader {
      */
     fun requestNow(meta: com.turkialawlqy.aman.player.VideoMeta): Boolean {
         if (OfflineStore.entry(meta.videoId)?.complete == true || meta.sourceId == null) return false
+        if (!downloadsEnabled()) return false
         saveRequests(listOf(meta) + requests().filterNot { it.videoId == meta.videoId })
         (TvRepository.state.value as? TvState.Ready)?.let { schedule(it) }
         return true
     }
+
+    /** "تحميل المحتوى مسبقاً" مفعّل من الإعدادات؟ */
+    fun downloadsEnabled(): Boolean = (TvRepository.state.value as? TvState.Ready)?.device?.autoDownload == true
 
     // ------------------------------------------------------------------ متابعة التحميل لحظياً (التلفزيون + لوحة الأهل)
     private const val MAX_PARALLEL_DOWNLOADS = 8 // العدد نفسه يحدده الأب من اللوحة (download_parallel)

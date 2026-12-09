@@ -16,8 +16,11 @@ import androidx.compose.ui.unit.dp
 import com.turkialawlqy.aman.R
 
 /**
- * ثيمين بس: "شاهد" (كحلي + فيروزي، قائمة جانبية) و"نتفلكس" (أسود + أحمر، تبويبات فوق).
- * تصميم مسطّح: ألوان سادة، بدون تدرّجات ولا توهج ولا ظلال.
+ * الثيمات:
+ *  - "سينما" (الافتراضي): أسلوب التلفزيونات الحديثة — خلفية غامقة تاخذ ألوان المحدد (ضبابية)،
+ *    بطاقات كبيرة ترتفع وتكبر مع ظل لما تتحدد، تبويبات فوق داخل كبسولة زجاجية، ومشغّل بسيط.
+ *  - "نتفلكس": أسود + أحمر، تصميم مسطّح.
+ * (الثيم القديم "شاهد" صار يفتح "سينما".)
  * كل الألوان في التطبيق تقرأ من [AppThemes.current]، فتغيير الثيم من اللوحة يعيد الرسم فوراً.
  */
 data class AppTheme(
@@ -33,6 +36,8 @@ data class AppTheme(
     val radius: Dp,           // زوايا البطاقات
     val pillButtons: Boolean, // أزرار كبسولة (شاهد) أو مستطيلة (نتفلكس)
     val nav: Nav,
+    /** أسلوب السينما: زجاج وظلال وخلفية ضبابية وحركة ناعمة */
+    val glass: Boolean = false,
 ) {
     enum class Nav { SIDE, TOP }
     enum class Decor { NONE }
@@ -45,13 +50,15 @@ data class AppTheme(
 }
 
 object AppThemes {
-    val shahid = AppTheme(
-        id = "shahid", name = "شاهد",
-        background = Color(0xFF181C2B), surface = Color(0xFF212639), surface2 = Color(0xFF2E3449),
-        accent = Color(0xFF2FD3BF), onAccent = Color(0xFF0E1A24),
-        textMain = Color(0xFFFFFFFF), textDim = Color(0xFFA7ADBF),
-        radius = 8.dp, pillButtons = true, nav = AppTheme.Nav.SIDE,
+    val cinema = AppTheme(
+        id = "cinema", name = "سينما",
+        background = Color(0xFF0A0A0E), surface = Color(0xF01B1B21), surface2 = Color(0x2EFFFFFF),
+        accent = Color(0xFFF5F5F7), onAccent = Color(0xFF0A0A0E),
+        textMain = Color(0xFFFFFFFF), textDim = Color(0xFF9C9CA6),
+        radius = 14.dp, pillButtons = true, nav = AppTheme.Nav.TOP, glass = true,
     )
+    /** "شاهد" القديم → صار سينما (نخلي الاسم عشان الشاشات اللي تستخدمه) */
+    val shahid: AppTheme get() = cinema
     val netflix = AppTheme(
         id = "netflix", name = "نتفلكس",
         background = Color(0xFF141414), surface = Color(0xFF1F1F1F), surface2 = Color(0xFF333333),
@@ -59,24 +66,24 @@ object AppThemes {
         textMain = Color(0xFFFFFFFF), textDim = Color(0xFFB3B3B3),
         radius = 4.dp, pillButtons = false, nav = AppTheme.Nav.TOP,
     )
-    val all = listOf(shahid, netflix)
+    val all = listOf(cinema, netflix)
 
-    var current by mutableStateOf(shahid)
+    var current by mutableStateOf(cinema)
         private set
 
     private var prefs: android.content.SharedPreferences? = null
 
     fun init(context: Context) {
         prefs = context.getSharedPreferences("theme", Context.MODE_PRIVATE)
-        current = byId(prefs?.getString("id", null)) ?: shahid
+        current = byId(prefs?.getString("id", null)) ?: cinema
     }
 
-    /** الثيمات القديمة (night/space/stream…) تصير "شاهد" */
-    fun byId(id: String?): AppTheme? = all.firstOrNull { it.id == id } ?: if (id.isNullOrBlank()) null else shahid
+    /** الثيمات القديمة (shahid/night/space/stream…) تصير "سينما" */
+    fun byId(id: String?): AppTheme? = all.firstOrNull { it.id == id } ?: if (id.isNullOrBlank()) null else cinema
 
     /** يطبّق الثيم (ثيم الطفل ← ثيم الجهاز) ويحفظه لشاشة البداية الجاية */
     fun apply(id: String?) {
-        val t = byId(id) ?: shahid
+        val t = byId(id) ?: cinema
         if (t == current) return
         current = t
         prefs?.edit()?.putString("id", t.id)?.apply()
@@ -106,7 +113,9 @@ val AppTypography: Typography = Typography().let { t ->
 
 // ------------------------------------------------------------------ الخلفية
 
-/** خلفية سادة */
+/** خلفية الشاشات: سادة، وفي السينما تدرّج غامق ناعم (أفتح شوي فوق) */
 fun DrawScope.drawThemeBackdrop(t: AppTheme) {
-    drawRect(t.background)
+    if (t.glass) {
+        drawRect(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color(0xFF1A1A22), t.background, Color(0xFF050507))))
+    } else drawRect(t.background)
 }

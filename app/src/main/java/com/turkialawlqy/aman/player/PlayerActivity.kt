@@ -128,11 +128,12 @@ class PlayerActivity : ComponentActivity() {
             override fun intro() = introFor(index)
             override fun hasTracks() = TrackPrefs.hasChoices(player)
             override fun onTracks() = TrackPrefs.showDialog(this@PlayerActivity, player) { controls.refresh() }
-            override fun canDownload() = !com.turkialawlqy.aman.yt.XtMedia.isXtId(currentVideoId) ||
+            // زر التنزيل يختفي لو "تحميل المحتوى مسبقاً" متوقف من الإعدادات
+            override fun canDownload() = OfflineDownloader.downloadsEnabled() && (!com.turkialawlqy.aman.yt.XtMedia.isXtId(currentVideoId) ||
                 // من مكتبة الاشتراك: يتحمّل ويبقى محفوظ لين تحذفه
                 Regex("^x[sve]:").containsMatchIn(itemIds?.getOrNull(index) ?: sourceItemId ?: "") ||
                 // من الاشتراك: يتحمّل لو انضاف للمحتوى من اللوحة (مو من تصفح مكتبة الاشتراك)
-                (TvRepository.state.value as? TvState.Ready)?.items?.any { it.youtubeId == currentVideoId } == true
+                (TvRepository.state.value as? TvState.Ready)?.items?.any { it.youtubeId == currentVideoId } == true)
         })
         // زر عائم أبيض: "تخطي المقدمة" / "الحلقة التالية"
         // "تخطى المقدمة": كبسولة فاتحة بنص غامق (مثل منصات البث)

@@ -2,6 +2,8 @@ package com.turkialawlqy.aman.ui
 
 import android.view.KeyEvent as AndroidKeyEvent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -342,8 +344,9 @@ private fun SettingRow(title: String, hint: String, control: @Composable () -> U
     Row(
         Modifier
             .fillMaxWidth()
-            .background(Surface.copy(alpha = 0.5f), androidx.compose.foundation.shape.RoundedCornerShape(14.dp))
-            .padding(18.dp),
+            .background(if (GlassStyle) Color(0x12FFFFFF) else Surface.copy(alpha = 0.5f), androidx.compose.foundation.shape.RoundedCornerShape(if (GlassStyle) 20.dp else 14.dp))
+            .then(if (GlassStyle) Modifier.border(1.dp, Color(0x14FFFFFF), androidx.compose.foundation.shape.RoundedCornerShape(20.dp)) else Modifier)
+            .padding(horizontal = 24.dp, vertical = 18.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {

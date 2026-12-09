@@ -47,6 +47,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
@@ -438,27 +439,28 @@ private fun CatRow(name: String, selected: Boolean, modifier: Modifier, onClick:
 internal fun PosterTile(title: String, image: String?, year: Int?, loading: Boolean, modifier: Modifier = Modifier,
                         onFocus: (() -> Unit)? = null, onClick: () -> Unit) {
     var focused by remember { mutableStateOf(false) }
-    val scale by androidx.compose.animation.core.animateFloatAsState(if (focused) 1.05f else 1f, label = "poster")
     val shape = RoundedCornerShape(CardRadius)
+    val glass = GlassStyle
     // تحدد بالريموت وثبت عليه شوي → نجهّز تفاصيله بالخلفية
     if (focused && onFocus != null) LaunchedEffect(Unit) { kotlinx.coroutines.delay(350); onFocus() }
     Column(
-        modifier.graphicsLayer { scaleX = scale; scaleY = scale }
-            .onFocusChanged { focused = it.isFocused }
+        modifier
+            .onFocusChanged { focused = it.isFocused; if (it.isFocused && !image.isNullOrBlank()) Ambient.image = image }
             .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
     ) {
         Box(
-            Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(shape).background(Surface2)
-                .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier),
+            Modifier.fillMaxWidth().aspectRatio(2f / 3f).tvLift(focused, shape, scaleTo = 1.1f).clip(shape).background(Surface2)
+                .then(if (focused && !glass) Modifier.border(3.dp, Color.White, shape) else Modifier),
             contentAlignment = Alignment.Center,
         ) {
             if (image.isNullOrBlank()) Text(title.take(30), color = TextDim, fontSize = 14.sp, modifier = Modifier.padding(8.dp))
             else coil3.compose.AsyncImage(model = image, contentDescription = null, contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            FocusSheen(focused)
             if (loading) Text("يفتح…", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold,
                 modifier = Modifier.background(Color.Black.copy(alpha = 0.75f), RoundedCornerShape(3.dp)).padding(horizontal = 10.dp, vertical = 4.dp))
         }
         Text(title, color = if (focused) TextMain else TextDim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.padding(top = 6.dp))
+            fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium, modifier = Modifier.padding(top = if (glass && focused) 16.dp else 6.dp))
         if (year != null) Text("$year", color = TextDim.copy(alpha = 0.7f), fontSize = 12.sp)
     }
 }
@@ -636,6 +638,20 @@ fun HomeScreen(
     }
 
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides TvScrollSpec) {
+    if (theme.glass) {
+        // سينما: خلفية ضبابية من المحدد + تبويبات فوق داخل كبسولة زجاجية
+        // الرئيسية: البنر يملا الشاشة والتبويبات طافية فوقه — باقي الصفحات تبدأ تحت الشريط
+        Box(Modifier.fillMaxSize()) {
+            AmbientBackdrop()
+            body(Modifier.fillMaxSize().padding(top = if (tab == HOME && hasLib) 0.dp else 92.dp))
+            GlassTopBar(
+                nav = nav, tab = tab, profile = profile, remainingLabel = remainingLabel,
+                onSearch = if (hasLib) ({ tab = SEARCH }) else onSearch,
+                onSettings = onOpenSettings,
+                onProfile = onSwitchProfile,
+            )
+        }
+    } else
     Row(Modifier.fillMaxSize().background(Hub.Bg)) {
         HubRail(nav, tab, Modifier)
         Column(Modifier.weight(1f).fillMaxHeight()) {
@@ -876,6 +892,7 @@ internal fun BrowsePage(
 
 @Composable
 private fun Hero(f: Featured, offline: Boolean, banner: String?, focus: FocusRequester) {
+    if (GlassStyle) { GlassHero(f, offline, banner, focus); return }
     val radius = CardRadius
     Row(
         Modifier.fillMaxWidth().height(310.dp).padding(start = PAGE_PAD, end = PAGE_PAD, top = 28.dp, bottom = 8.dp),
@@ -939,6 +956,59 @@ private fun Hero(f: Featured, offline: Boolean, banner: String?, focus: FocusReq
     }
 }
 
+/** الواجهة الكبيرة بأسلوب السينما: الصورة على العرض كله وتتحرك ببطء، والكلام فوقها */
+@Composable
+private fun GlassHero(f: Featured, offline: Boolean, banner: String?, focus: FocusRequester) {
+    LaunchedEffect(f.image) { if (f.image != null) Ambient.image = f.image }
+    Box(
+        Modifier.fillMaxWidth().height(330.dp).padding(start = PAGE_PAD, end = PAGE_PAD, top = 12.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(22.dp)).background(Surface),
+    ) {
+        KenBurnsImage(f.image, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(
+            0f to Color.Transparent, 0.45f to Background.copy(alpha = 0.35f), 1f to Background.copy(alpha = 0.92f))))
+        Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0.5f to Color.Transparent, 1f to Background.copy(alpha = 0.75f))))
+        Column(
+            Modifier.align(Alignment.CenterStart).fillMaxWidth(0.5f).padding(horizontal = 36.dp),
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(f.tag, color = TextMain.copy(alpha = 0.75f), fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                if (offline) { Spacer(Modifier.width(12.dp)); InfoChip("بدون إنترنت") }
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(f.title, color = TextMain, fontSize = 36.sp, fontWeight = FontWeight.Black,
+                maxLines = 2, lineHeight = 44.sp, overflow = TextOverflow.Ellipsis)
+            if (f.meta.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(f.meta.joinToString("  ·  "), color = TextDim, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            }
+            if (!f.description.isNullOrBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(f.description, color = TextMain.copy(alpha = 0.82f), fontSize = 15.sp, lineHeight = 22.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+            }
+            val p = f.progress
+            if (p != null && p > 0.02f) {
+                Spacer(Modifier.height(12.dp))
+                Box(Modifier.width(220.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(Color.White.copy(alpha = 0.25f))) {
+                    Box(Modifier.fillMaxWidth(p.coerceIn(0f, 1f)).height(5.dp).background(Color.White))
+                }
+            }
+            if (banner != null) {
+                Spacer(Modifier.height(8.dp))
+                Text(banner, color = TextMain, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                FocusButton(f.primary, f.onPrimary, Modifier.focusRequester(focus), fontSize = 17, primary = true)
+                val sec = f.secondary
+                if (sec != null) FocusButton(sec, f.onSecondary ?: {}, fontSize = 17)
+            }
+        }
+    }
+}
+
 @Composable
 private fun BrowseRow(
     title: String,
@@ -954,14 +1024,14 @@ private fun BrowseRow(
     Column {
         SectionTitle(title, horizontalPadding = PAGE_PAD, compact = true, modifier = Modifier.padding(top = 10.dp))
         LazyRow(
-            contentPadding = PaddingValues(horizontal = PAGE_PAD, vertical = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(horizontal = PAGE_PAD, vertical = if (GlassStyle) 18.dp else 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(if (GlassStyle) 22.dp else 14.dp),
         ) {
             itemsIndexed(tiles, key = { _, it -> it.id }) { idx, item ->
                 FocusTile(
                     title = item.title,
                     imageUrl = item.thumbnailUrl,
-                    width = if (circle) 130.dp else 230.dp,
+                    width = if (circle) 130.dp else if (GlassStyle) 260.dp else 230.dp,
                     circle = circle,
                     offlineBadge = badgeFor(item),
                     progress = progressFor(item),

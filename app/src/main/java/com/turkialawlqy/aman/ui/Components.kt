@@ -28,6 +28,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -79,6 +81,85 @@ fun Modifier.screenBackground(): Modifier = drawBehind { drawThemeBackdrop(AppTh
 fun Modifier.glass(radius: Dp = 24.dp): Modifier =
     background(Surface, RoundedCornerShape(minOf(radius, CardRadius * 2)))
 
+// ------------------------------------------------------------------ أسلوب السينما
+
+/** الثيم الحالي سينما؟ (زجاج + ظلال + خلفية ضبابية) */
+val GlassStyle: Boolean get() = AppThemes.current.glass
+
+/** صورة العنصر المحدد الحين — تصير خلفية ضبابية للشاشة كلها في ثيم السينما */
+object Ambient {
+    var image by mutableStateOf<String?>(null)
+}
+
+/**
+ * حركة التحديد بأسلوب التلفزيونات الحديثة: يكبر بنعومة (نابض خفيف) ويرتفع بظل تحته.
+ * في الثيمات المسطّحة: تكبير بسيط بس.
+ */
+fun Modifier.tvLift(focused: Boolean, shape: androidx.compose.ui.graphics.Shape, scaleTo: Float = 1.08f): Modifier =
+    composed {
+        val glass = GlassStyle
+        val scale by animateFloatAsState(
+            if (focused) (if (glass) scaleTo else 1.05f) else 1f,
+            if (glass) androidx.compose.animation.core.spring<Float>(dampingRatio = 0.62f, stiffness = 320f)
+            else androidx.compose.animation.core.spring<Float>(),
+            label = "lift",
+        )
+        val elevation by androidx.compose.animation.core.animateDpAsState(
+            if (focused && glass) 26.dp else 0.dp, label = "liftShadow",
+        )
+        graphicsLayer {
+            scaleX = scale; scaleY = scale
+            if (glass) {
+                shadowElevation = elevation.toPx()
+                this.shape = shape
+                clip = false
+                ambientShadowColor = Color.Black
+                spotShadowColor = Color.Black
+            }
+        }
+    }
+
+/** لمعة خفيفة فوق الصورة المحددة (ضوء جاي من فوق) */
+@Composable
+fun androidx.compose.foundation.layout.BoxScope.FocusSheen(focused: Boolean) {
+    val a by animateFloatAsState(if (focused && GlassStyle) 1f else 0f, label = "sheen")
+    if (a > 0f) Box(
+        Modifier.matchParentSize().graphicsLayer { alpha = a }
+            .background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.22f), Color.White.copy(alpha = 0.04f), Color.Transparent)))
+    )
+}
+
+/**
+ * خلفية الشاشة في السينما: صورة المحدد مكبّرة وضبابية وغامقة، تتبدّل بنعومة.
+ * الضباب: صورة صغيرة جداً تتكبّر (يشتغل على كل الأجهزة) + blur الحقيقي على أندرويد 12+.
+ */
+@Composable
+fun AmbientBackdrop(modifier: Modifier = Modifier) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    Box(modifier.fillMaxSize().background(Background)) {
+        androidx.compose.animation.Crossfade(Ambient.image, animationSpec = androidx.compose.animation.core.tween(700), label = "ambient") { img ->
+            if (img != null) AsyncImage(
+                model = remember(img) { coil3.request.ImageRequest.Builder(ctx).data(img).size(96, 54).build() },
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+                    .then(if (android.os.Build.VERSION.SDK_INT >= 31) Modifier.blur(48.dp) else Modifier)
+                    .graphicsLayer { alpha = 0.55f; scaleX = 1.15f; scaleY = 1.15f },
+            )
+        }
+        // نغمّق: فوق خفيف (تنقرى التبويبات) وتحت أغمق (تنقرى الصفوف)
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0f to Background.copy(alpha = 0.55f),
+                    0.45f to Background.copy(alpha = 0.72f),
+                    1f to Background.copy(alpha = 0.96f),
+                )
+            )
+        )
+    }
+}
+
 // ------------------------------------------------------------------ عناصر مشتركة
 
 /** شعار التطبيق: كلمة "أمان" بلون الثيم */
@@ -113,12 +194,12 @@ fun SectionTitle(title: String, count: Int? = null, modifier: Modifier = Modifie
 
 /** شارة صغيرة غير قابلة للتركيز (مثلاً "باقي 20 دقيقة") */
 @Composable
-fun InfoChip(text: String, color: Color = TextMain, background: Color = Color.Unspecified) {
+fun InfoChip(text: String, color: Color = TextMain, background: Color = Color.Unspecified, fontSize: Int = 15) {
     val bg = if (background == Color.Unspecified) Surface2 else background
     Text(
-        text, color = color, fontSize = 15.sp, fontWeight = FontWeight.Bold,
+        text, color = color, fontSize = fontSize.sp, fontWeight = FontWeight.Bold,
         modifier = Modifier
-            .background(bg, RoundedCornerShape(CardRadius))
+            .background(bg, if (GlassStyle) RoundedCornerShape(50) else RoundedCornerShape(CardRadius))
             .padding(horizontal = 12.dp, vertical = 6.dp),
     )
 }
@@ -141,14 +222,17 @@ fun FocusTile(
     onFocused: (() -> Unit)? = null, // لما يتحدد (الرئيسية تغيّر الخلفية الكبيرة)
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.05f else 1f, label = "tileScale")
     val shape = if (circle) CircleShape else RoundedCornerShape(CardRadius)
+    val glass = GlassStyle
 
     Column(
         modifier = modifier
             .width(width)
-            .graphicsLayer { scaleX = scale; scaleY = scale; alpha = if (dimmed && !focused) 0.4f else 1f }
-            .onFocusChanged { focused = it.isFocused; if (it.isFocused) onFocused?.invoke() }
+            .graphicsLayer { alpha = if (dimmed && !focused) 0.4f else 1f }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) { if (imageUrl != null) Ambient.image = imageUrl; onFocused?.invoke() }
+            }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
@@ -160,7 +244,8 @@ fun FocusTile(
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(if (circle) 1f else 16f / 9f)
-                .then(if (focused) Modifier.border(3.dp, Color.White, shape) else Modifier)
+                .tvLift(focused, shape)
+                .then(if (focused && !glass) Modifier.border(3.dp, Color.White, shape) else Modifier)
                 .clip(shape)
                 .background(Surface)
         ) {
@@ -170,6 +255,7 @@ fun FocusTile(
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize(),
             )
+            FocusSheen(focused)
             if (subtitle != null && !circle) {
                 Text(
                     subtitle, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold,
@@ -227,7 +313,8 @@ fun FocusTile(
             fontWeight = if (focused) FontWeight.Bold else FontWeight.Medium,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.fillMaxWidth().padding(top = 8.dp, start = 2.dp, end = 2.dp),
+            modifier = Modifier.fillMaxWidth()
+                .padding(top = if (glass && focused) 14.dp else 8.dp, start = 2.dp, end = 2.dp),
         )
     }
 }
@@ -251,12 +338,13 @@ fun FocusButton(
     primary: Boolean = false, // زر رئيسي (ملوّن حتى بدون تركيز)
 ) {
     var focused by remember { mutableStateOf(false) }
-    val scale by animateFloatAsState(if (focused) 1.04f else 1f, label = "btnScale")
+    val glass = GlassStyle
     // مسطّح: المحدد أبيض بنص غامق، الرئيسي بلون الثيم، والباقي رمادي سادة
+    // سينما: كلها زجاج شفاف، والمحدد أبيض يكبر ويرتفع
     val bg by animateColorAsState(
         when {
             focused -> Color.White
-            primary -> Accent
+            primary -> if (glass) Color(0xFFE4E4E8) else Accent
             selected -> Surface2
             else -> Surface2
         },
@@ -265,7 +353,7 @@ fun FocusButton(
     val shape = buttonShape()
     Box(
         modifier = modifier
-            .graphicsLayer { scaleX = scale; scaleY = scale }
+            .tvLift(focused, shape, scaleTo = 1.06f)
             .onFocusChanged { focused = it.isFocused }
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

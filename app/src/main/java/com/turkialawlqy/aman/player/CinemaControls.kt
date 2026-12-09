@@ -60,6 +60,8 @@ class CinemaControls(
         private val DARK: Int get() = com.turkialawlqy.aman.ui.AppThemes.current.background.toArgb()
         /** طبقة سادة فوق الفيديو وقت ظهور الأزرار */
         private val SCRIM: Int get() = (com.turkialawlqy.aman.ui.AppThemes.current.background.toArgb() and 0x00FFFFFF) or (0x8C shl 24)
+        /** ثيم السينما: الفيديو يبان صافي بالنص، وتدرّج غامق خفيف فوق وتحت بس */
+        val GLASS: Boolean get() = com.turkialawlqy.aman.ui.AppThemes.current.glass
     }
 
     private fun dp(v: Float) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, v, ctx.resources.displayMetrics)
@@ -138,7 +140,12 @@ class CinemaControls(
 
         // طبقة غامقة على كامل الفيديو (أغمق فوق وتحت)
         // طبقة سادة واحدة (بدون تدرّج) عشان الكلام والأزرار تنقرى
-        root.addView(View(ctx).apply { setBackgroundColor(SCRIM) }, FrameLayout.LayoutParams(-1, -1))
+        root.addView(View(ctx).apply {
+            if (GLASS) background = GradientDrawable(
+                GradientDrawable.Orientation.TOP_BOTTOM,
+                intArrayOf(0xA6000000.toInt(), 0x14000000, 0x00000000, 0x33000000, 0xD9000000.toInt()),
+            ) else setBackgroundColor(SCRIM)
+        }, FrameLayout.LayoutParams(-1, -1))
 
         // فوق يمين: الاسم
         root.addView(LinearLayout(ctx).apply {
@@ -172,7 +179,7 @@ class CinemaControls(
         root.addView(LinearLayout(ctx).apply {
             orientation = LinearLayout.VERTICAL
             layoutDirection = View.LAYOUT_DIRECTION_LTR
-            addView(progress, LinearLayout.LayoutParams(-1, dpi(20f)))
+            addView(progress, LinearLayout.LayoutParams(-1, dpi(if (GLASS) 26f else 20f)))
             addView(FrameLayout(ctx).apply {
                 addView(timeNow, FrameLayout.LayoutParams(-2, -2, Gravity.LEFT or Gravity.TOP).apply { topMargin = dpi(10f) })
                 addView(timeTotal, FrameLayout.LayoutParams(-2, -2, Gravity.RIGHT or Gravity.TOP).apply { topMargin = dpi(4f) })
@@ -269,7 +276,8 @@ class CinemaControls(
             cb.intro()?.takeIf { dur > 0 }?.let { (a, b) -> a.toFloat() / dur to b.toFloat() / dur },
         )
         timeNow.text = fmt(pos)
-        timeTotal.text = if (dur > 0) fmt(dur) else ""
+        // السينما: الوقت المتبقي بالسالب (مثل مشغّلات التلفزيون الحديثة)
+        timeTotal.text = if (dur <= 0) "" else if (GLASS) "-" + fmt(dur - pos) else fmt(dur)
         updatePlay()
         if (player.isPlaying && SystemClock.elapsedRealtime() - lastInput > 5000) hide()
     }
@@ -309,6 +317,7 @@ class CinemaControls(
     /** زر دائري صغير بإطار (فوق): المحدد أبيض والأيقونة غامقة */
     private fun iconButton(kind: CircleIcon.Kind, name: String, onClick: () -> Unit) = CircleIcon(ctx).apply {
         this.kind = kind
+        if (GLASS) { idleFill = 0x33FFFFFF; idleRing = false }
         contentDescription = name
         darkColor = DARK
         setOnFocusChangeListener { v, has ->
@@ -323,8 +332,8 @@ class CinemaControls(
         this.kind = kind
         contentDescription = name
         darkColor = DARK
-        idleFill = 0
-        idleRing = primary
+        idleFill = if (GLASS) 0x33FFFFFF else 0
+        idleRing = primary && !GLASS
         setOnFocusChangeListener { v, has -> v.invalidate(); if (has) showHint(v) }
         setOnClickListener { onInput(); onClick() }
     }
@@ -346,6 +355,7 @@ class CinemaControls(
         }
 
         override fun onDraw(c: Canvas) {
+            if (GLASS) { drawGlass(c); return }
             val h = (if (isFocused) 5 else 3) * d
             val cy = height / 2f
             val left = 9 * d
@@ -379,6 +389,36 @@ class CinemaControls(
                 c.drawCircle(x, cy, 10 * d, p)
                 p.color = TEAL
                 c.drawCircle(x, cy, 7 * d, p)
+            }
+        }
+
+        /** السينما: مسار زجاجي، المشاهَد أبيض، والمحدد يتسمّك ويطلع له مؤشر عمودي */
+        private fun drawGlass(c: Canvas) {
+            val h = (if (isFocused) 10 else 6) * d
+            val cy = height / 2f
+            val left = 4 * d
+            val w = width - 8 * d
+            fun bar(from: Float, to: Float, col: Int) {
+                if (to <= from) return
+                p.color = col
+                r.set(left + w * from, cy - h / 2, left + w * to, cy + h / 2)
+                c.drawRoundRect(r, h / 2, h / 2, p)
+            }
+            bar(0f, 1f, 0x40FFFFFF)
+            bar(0f, buffered, 0x59FFFFFF)
+            bar(0f, played, Color.WHITE)
+            intro?.let { (a, b) ->
+                p.color = 0xB3000000.toInt()
+                for (f in listOf(a, b)) if (f > 0.001f && f < 0.999f) {
+                    val x = left + w * f
+                    c.drawRect(x - 1 * d, cy - h / 2, x + 1 * d, cy + h / 2, p)
+                }
+            }
+            if (isFocused) {
+                val x = left + w * played
+                p.color = Color.WHITE
+                r.set(x - 2.5f * d, cy - 12 * d, x + 2.5f * d, cy + 12 * d)
+                c.drawRoundRect(r, 3 * d, 3 * d, p)
             }
         }
     }

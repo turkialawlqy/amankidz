@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -109,11 +110,18 @@ fun DetailsScreen(entry: ContentItem, children: List<ContentItem>, onOpenActor: 
     val shown = if (seasons.size > 1) episodes.filter { it.seasonNo == season } else episodes
     val image = entry.backdropUrl ?: entry.thumbnailUrl ?: episodes.firstOrNull()?.thumbnailUrl
 
+    val glass = GlassStyle
+    val onFollow: (() -> Unit)? = if (isSeries && entry.id.startsWith("xs:")) ({
+        val rest = entry.id.removePrefix("xs:")
+        com.turkialawlqy.aman.control.SeriesFollow.toggle(entry, episodes, rest.substringBeforeLast(':'), rest.substringAfterLast(':'))
+    }) else null
     LazyColumn(
         Modifier.fillMaxSize().background(Background),
         contentPadding = PaddingValues(bottom = 48.dp),
     ) {
-        item("head") {
+        if (glass) item("head") {
+            GlassDetailsHeader(entry, image, episodes.size, isSeries, primary, playFocus, onPlay = { playFrom(if (started) k else 0) }, onFollow = onFollow)
+        } else item("head") {
             Row(
                 Modifier.fillMaxWidth().height(330.dp).padding(start = PAD, end = PAD, top = 32.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -167,7 +175,42 @@ fun DetailsScreen(entry: ContentItem, children: List<ContentItem>, onOpenActor: 
                 }
             }
         }
-        if (episodes.isNotEmpty()) item("episodes") {
+        if (glass && episodes.isNotEmpty()) {
+            item("ep-title") {
+                Column(Modifier.padding(start = PAD, end = PAD, top = 18.dp, bottom = 10.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("قائمة الحلقات", color = TextMain, fontSize = 26.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.width(12.dp))
+                        InfoChip("${episodes.size} حلقة متوفرة", fontSize = 13)
+                    }
+                    if (seasons.size > 1) {
+                        LazyRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            itemsIndexed(seasons, key = { _, sn -> "s$sn" }) { _, sn ->
+                                FocusButton("الموسم $sn", { season = sn }, selected = sn == season, fontSize = 15)
+                            }
+                        }
+                    }
+                }
+            }
+            shown.chunked(4).forEachIndexed { r, chunk ->
+                item("ep-row-$season-$r") {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = PAD, vertical = 7.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                        chunk.forEach { v ->
+                            val idx = episodes.indexOf(v)
+                            EpisodeCard(
+                                label = "${episodes.episodeLabel(idx)}: ${v.title}",
+                                progress = resume[v.youtubeId],
+                                saved = v.youtubeId in savedIds,
+                                downloadPercent = dl[v.youtubeId],
+                                modifier = Modifier.weight(1f),
+                                onClick = { playFrom(idx) },
+                            )
+                        }
+                        repeat(4 - chunk.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        } else if (episodes.isNotEmpty()) item("episodes") {
             Column(Modifier.padding(top = 22.dp)) {
                 if (seasons.size > 1) {
                     LazyRow(
@@ -218,6 +261,94 @@ fun DetailsScreen(entry: ContentItem, children: List<ContentItem>, onOpenActor: 
         }
     }
     LaunchedEffect(entry.id) { runCatching { playFocus.requestFocus() } }
+}
+
+/** رأس صفحة التفاصيل بأسلوب السينما: الخلفية على الشاشة كلها، البوستر بالطرف، والاسم كبير */
+@Composable
+private fun GlassDetailsHeader(
+    entry: ContentItem,
+    image: String?,
+    episodeCount: Int,
+    isSeries: Boolean,
+    primary: String?,
+    playFocus: FocusRequester,
+    onPlay: () -> Unit,
+    onFollow: (() -> Unit)?,
+) {
+    val h = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.6f).dp
+    Box(Modifier.fillMaxWidth().height(h)) {
+        KenBurnsImage(entry.backdropUrl ?: image, Modifier.fillMaxSize())
+        Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Brush.verticalGradient(
+            0f to Background.copy(alpha = 0.25f), 0.55f to Background.copy(alpha = 0.45f), 1f to Background)))
+        Row(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(start = PAD, end = PAD, bottom = 8.dp),
+            verticalAlignment = Alignment.Bottom,
+        ) {
+            // البوستر
+            Box(Modifier.width(130.dp).aspectRatio(2f / 3f).clip(RoundedCornerShape(14.dp)).background(Surface)) {
+                coil3.compose.AsyncImage(model = entry.thumbnailUrl ?: image, contentDescription = null,
+                    contentScale = ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            }
+            Spacer(Modifier.width(24.dp))
+            Column(Modifier.weight(1f)) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (isSeries && episodeCount > 0) InfoChip("$episodeCount حلقة", color = Color(0xFF0A0A0E), background = Color.White, fontSize = 13)
+                    InfoChip("مناسب للأطفال ✓", color = Color(0xFF4ADE80), background = Color(0x2622C55E), fontSize = 13)
+                    entry.tags.take(3).forEach { InfoChip(it, fontSize = 13) }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(entry.title, color = TextMain, fontSize = 40.sp, fontWeight = FontWeight.Black,
+                    maxLines = 2, lineHeight = 50.sp, overflow = TextOverflow.Ellipsis)
+                val meta = metaLine(entry, if (isSeries) episodeCount else null)
+                if (meta.isNotBlank()) Text(meta, color = TextDim, fontSize = 15.sp, modifier = Modifier.padding(top = 4.dp))
+                if (!entry.description.isNullOrBlank()) Text(
+                    entry.description, color = TextMain.copy(alpha = 0.8f), fontSize = 16.sp, lineHeight = 24.sp,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+            Spacer(Modifier.width(24.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (primary != null) FocusButton("▶  $primary", onPlay, Modifier.focusRequester(playFocus), fontSize = 18, primary = true)
+                if (onFollow != null) {
+                    val followed by com.turkialawlqy.aman.control.SeriesFollow.keys.collectAsState()
+                    val on = entry.id in followed
+                    FocusButton(if (on) "تتابعه ✓" else "تابع المسلسل", onFollow, fontSize = 17, selected = on)
+                }
+            }
+        }
+    }
+}
+
+/** حلقة في شبكة الحلقات: زر تشغيل صغير + الاسم، والمحدد أبيض */
+@Composable
+private fun EpisodeCard(label: String, progress: Float?, saved: Boolean, downloadPercent: Int?, modifier: Modifier, onClick: () -> Unit) {
+    var focused by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(16.dp)
+    Box(
+        modifier.height(76.dp)
+            .tvLift(focused, shape, scaleTo = 1.04f)
+            .onFocusChanged { focused = it.isFocused }
+            .clip(shape)
+            .background(if (focused) Color.White else Color(0x14FFFFFF))
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onClick),
+    ) {
+        Row(Modifier.fillMaxSize().padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)).background(if (focused) Color(0x1F000000) else Color(0xFF0E0E12)),
+                contentAlignment = Alignment.Center) {
+                Text("▶", color = if (focused) Color(0xFF0A0A0E) else Color.White, fontSize = 16.sp)
+            }
+            Spacer(Modifier.width(14.dp))
+            Text(label, color = if (focused) Color(0xFF0A0A0E) else TextMain, fontSize = 16.sp, fontWeight = FontWeight.Bold,
+                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+            if (downloadPercent != null) Text("$downloadPercent%", color = if (focused) Color(0xFF0A0A0E) else TextDim, fontSize = 13.sp)
+            else if (saved) Text(OFFLINE_BADGE, color = if (focused) Color(0xFF15803D) else OfflineGreen, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        }
+        val p = progress
+        if (p != null && p > 0.02f) Box(
+            Modifier.align(Alignment.BottomStart).fillMaxWidth(p.coerceIn(0f, 1f)).height(3.dp)
+                .background(if (focused) Color(0xFF0A0A0E) else Color.White)
+        )
+    }
 }
 
 /** صورة الممثل دائرية + اسمه + دوره */
