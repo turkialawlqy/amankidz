@@ -39,26 +39,55 @@ object JsChallengeSolver {
     private val inputs = ConcurrentHashMap<Int, String>()
     private val results = ConcurrentHashMap<Int, CompletableDeferred<String>>()
     private val ids = AtomicInteger()
-    private val preprocessed = ConcurrentHashMap<String, String>() // playerId → كود مُجهّز
+    private val preprocessed = ConcurrentHashMap<String, String>() // playerId/variant → كود مُجهّز
     private val initLock = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
 
-    private val solverCode: String by lazy {
-        val assets = App.instance.assets
-        val lib = assets.open("ejs/yt.solver.lib.min.js").bufferedReader().use { it.readText() }
-        val core = assets.open("ejs/yt.solver.core.min.js").bufferedReader().use { it.readText() }
-        """
+    /** true = نستخدم نسخة ejs المحمّلة تلقائياً من GitHub (مو المدمجة) */
+    @Volatile private var usingDownloaded = false
+    @Volatile private var cachedCode: String? = null
+
+    private val solverCode: String
+        get() = cachedCode ?: buildSolverCode().also { cachedCode = it }
+
+    private fun buildSolverCode(): String {
+        val downloaded = YtRemoteConfig.downloadedSolver()
+        usingDownloaded = downloaded != null
+        val (lib, core) = downloaded ?: App.instance.assets.let { assets ->
+            assets.open("ejs/yt.solver.lib.min.js").bufferedReader().use { it.readText() } to
+                assets.open("ejs/yt.solver.core.min.js").bufferedReader().use { it.readText() }
+        }
+        return """
         try { Object.defineProperty(self, 'location', { value: self.location, writable: true, configurable: true }); } catch (e) {}
         $lib
-        Object.assign(globalThis, lib);
+        // ejs >= 0.9: السكربت الأساسي يطلب المكتبات بـ require() ويصدّر الدالة كـ jsc.default (نفس yt-dlp)
+        function require(name) {
+          var result = ((lib && lib.lib) || lib)[name];
+          if (!result) throw new Error('Missing library: ' + name);
+          return result;
+        }
+        if (typeof structuredClone !== 'function') {
+          self.structuredClone = function (x) { return JSON.parse(JSON.stringify(x)); };
+        }
         $core
+        var solveFn = (typeof jsc === 'function') ? jsc : jsc.default;
         self.onmessage = function (e) {
           var out;
-          try { out = JSON.stringify(jsc(JSON.parse(e.data.input))); }
+          try { out = JSON.stringify(solveFn(JSON.parse(e.data.input))); }
           catch (err) { out = JSON.stringify({ type: 'error', error: String((err && err.stack) || err) }); }
           self.postMessage({ id: e.data.id, out: out });
         };
         """.trimIndent()
+    }
+
+    /** نسخة سكربت جديدة نزلت (أو القديمة خربت) → نعيد تشغيل الـWorker بالمرة الجاية */
+    fun reset() {
+        cachedCode = null
+        preprocessed.clear()
+        val old = webView
+        webView = null
+        ready = CompletableDeferred()
+        if (old != null) android.os.Handler(android.os.Looper.getMainLooper()).post { old.destroy() }
     }
 
     private val pageHtml = """
@@ -111,11 +140,28 @@ object JsChallengeSolver {
     }
 
     /**
-     * @param playerId معرّف مشغّل يوتيوب (لتخزين النسخة المجهّزة)
+     * @param playerId معرّف مشغّل يوتيوب مع نوعه، مثل 1a2b3c4d/tcl (لتخزين النسخة المجهّزة)
      * @param playerJs كود base.js
      */
     suspend fun solve(playerId: String, playerJs: String, n: List<String>, sig: List<String>): Solved {
         if (n.isEmpty() && sig.isEmpty()) return Solved(emptyMap(), emptyMap())
+        val wasDownloaded = usingDownloaded && cachedCode != null
+        return try {
+            solveOnce(playerId, playerJs, n, sig).also { r ->
+                // النسخة المحمّلة ما حلّت ولا تحدي → نجرب المدمجة
+                if (usingDownloaded && r.n.isEmpty() && r.sig.isEmpty()) throw IllegalStateException("downloaded solver solved nothing")
+            }
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            if (!(usingDownloaded || wasDownloaded)) throw e
+            Log.w(TAG, "downloaded solver failed, retrying with bundled", e)
+            YtRemoteConfig.markSolverBad()
+            initLock.withLock { reset() }
+            solveOnce(playerId, playerJs, n, sig)
+        }
+    }
+
+    private suspend fun solveOnce(playerId: String, playerJs: String, n: List<String>, sig: List<String>): Solved {
         ensureStarted()
 
         val types = buildList { if (n.isNotEmpty()) add("n"); if (sig.isNotEmpty()) add("sig") }

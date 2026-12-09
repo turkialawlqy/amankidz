@@ -221,7 +221,15 @@ object OfflineDownloader {
                 OfflineStore.update(videoId) { it.copy(downloaded = true, sources = it.sources + w.sources) }
             }
         }
-        val queue = wanted.filterKeys { OfflineStore.entry(it)?.complete != true }.toList()
+        // "تحميل المحتوى مسبقاً" متوقف من الإعدادات → ولا تحميل جديد إطلاقاً
+        // (حتى تيليجرام/المرفوع، والحلقات المتابَعة، و"تنزيل الآن"، وأولوية الأب).
+        // المحفوظ من قبل يبقى زي ما هو (ما نحذفه هنا).
+        val queue = if (!downloadsAllowed(d)) emptyList()
+        else wanted.filterKeys { OfflineStore.entry(it)?.complete != true }.toList()
+        if (!downloadsAllowed(d)) {
+            val skipped = wanted.keys.count { OfflineStore.entry(it)?.complete != true }
+            if (skipped > 0) Log.i(TAG, "downloads disabled in settings — skipped $skipped")
+        }
         val done = java.util.concurrent.atomic.AtomicInteger(wanted.size - queue.size)
         val nextIndex = java.util.concurrent.atomic.AtomicInteger(0)
         val stopReason = java.util.concurrent.atomic.AtomicReference<String?>(null)
@@ -267,6 +275,11 @@ object OfflineDownloader {
             return
         }
         if (pending != null) return
+        if (!downloadsAllowed(d)) {
+            setStatus(null)
+            report(null)
+            return
+        }
         setStatus(if (wanted.isEmpty()) null else "تم تحميل ${done.get()} من ${wanted.size}")
         report(_status.value)
     }
@@ -344,6 +357,7 @@ object OfflineDownloader {
      */
     fun requestNow(meta: com.turkialawlqy.aman.player.VideoMeta): Boolean {
         if (OfflineStore.entry(meta.videoId)?.complete == true || meta.sourceId == null) return false
+        if (!downloadsAllowed()) return false
         saveRequests(listOf(meta) + requests().filterNot { it.videoId == meta.videoId })
         (TvRepository.state.value as? TvState.Ready)?.let { schedule(it) }
         return true
@@ -528,4 +542,8 @@ object OfflineDownloader {
     }
 
     fun videoIdOf(url: String): String? = VideoExtractor.videoIdOf(url)
+
+    /** التحميل مسموح؟ = خيار "تحميل المحتوى مسبقاً" مفعّل في إعدادات الجهاز */
+    fun downloadsAllowed(d: com.turkialawlqy.aman.data.Device? = (TvRepository.state.value as? TvState.Ready)?.device): Boolean =
+        d?.autoDownload == true
 }

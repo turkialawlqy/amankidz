@@ -29,6 +29,11 @@ object VideoExtractor {
     /** فيديوهات عرفنا إنها تحتاج الطريقة البديلة (نتخطى NewPipe لها) */
     private val needsFallback = Collections.synchronizedSet(mutableSetOf<String>())
 
+    /** لو فشلت NewPipe مرتين متتاليتين نتخطاها مؤقتاً لكل الفيديوهات (يوفر ثواني انتظار مع كل فيديو) */
+    @Volatile private var newPipeFailures = 0
+    @Volatile private var skipNewPipeUntil = 0L
+    private const val NEWPIPE_COOLDOWN_MS = 30 * 60 * 1000L
+
     /**
      * @param preferCacheable حاول تختار مسارات قابلة للحفظ
      * @param requireCacheable لازم تكون قابلة للحفظ (للتحميل)
@@ -38,6 +43,8 @@ object VideoExtractor {
         maxHeight: Int,
         preferCacheable: Boolean = false,
         requireCacheable: Boolean = false,
+        /** 0 = أول مرة. 1+ = الفيديو وقف وسط التشغيل ونعيد الجلب بطريقة ثانية */
+        retryAttempt: Int = 0,
     ): Extracted = withContext(Dispatchers.IO) {
         // فيديو أرسله الأهل من تيليجرام
         if (TgMedia.isTg(url)) return@withContext TgMedia.extract(url)
@@ -50,7 +57,9 @@ object VideoExtractor {
         val videoId = videoIdOf(url)
         var newPipeError: Exception? = null
 
-        if (videoId == null || videoId !in needsFallback) {
+        val newPipeDown = videoId != null && System.currentTimeMillis() < skipNewPipeUntil
+        if (videoId != null && retryAttempt > 0) InnertubeFallback.rotateClient(videoId, retryAttempt - 1)
+        if (videoId == null || (videoId !in needsFallback && !newPipeDown && retryAttempt == 0)) {
             try {
                 val info = StreamInfo.getInfo(ServiceList.YouTube, url)
                 val media = when {
@@ -59,6 +68,7 @@ object VideoExtractor {
                         .getOrElse { StreamResolver.prepare(info, maxHeight) }
                     else -> StreamResolver.prepare(info, maxHeight)
                 }
+                newPipeFailures = 0
                 return@withContext Extracted(
                     videoId = media.videoId,
                     title = info.name ?: "",
@@ -71,6 +81,10 @@ object VideoExtractor {
             } catch (e: Exception) {
                 Log.w(TAG, "NewPipe failed for $url, trying fallback", e)
                 newPipeError = e
+                if (++newPipeFailures >= 2) {
+                    skipNewPipeUntil = System.currentTimeMillis() + NEWPIPE_COOLDOWN_MS
+                    newPipeFailures = 0
+                }
             }
         }
 
@@ -104,6 +118,10 @@ object VideoExtractor {
     /** فيديو محفوظ عندنا (تيليجرام أو مرفوع من اللوحة) — دايم يتحمّل على التلفزيون */
     fun isHosted(videoId: String?) = videoId != null &&
         (videoId.startsWith(TgMedia.ID_PREFIX) || videoId.startsWith(UpMedia.ID_PREFIX))
+
+    /** رابط يوتيوب حقيقي (مو تيليجرام/مرفوع/فلاشة/اشتراك) */
+    fun isYoutube(url: String): Boolean = !XtMedia.isXt(url) && !TgMedia.isTg(url) && !UpMedia.isUp(url) &&
+        !com.turkialawlqy.aman.offline.LocalMedia.isLocal(url)
 
     fun videoIdOf(url: String): String? = if (XtMedia.isXt(url)) XtMedia.videoIdOf(url)
     else if (TgMedia.isTg(url)) TgMedia.videoIdOf(url)

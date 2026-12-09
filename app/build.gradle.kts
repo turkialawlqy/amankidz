@@ -35,8 +35,8 @@ android {
         applicationId = "com.turkialawlqy.aman"
         minSdk = 24 // Android 7.0
         targetSdk = 35
-        versionCode = 64
-        versionName = "3.2.0"
+        versionCode = 65
+        versionName = "3.2.1"
         buildConfigField("String", "SUPABASE_URL", "\"${prop("supabase.url")}\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"${prop("supabase.anonKey")}\"")
         buildConfigField("String", "PARENT_SITE_URL", "\"${prop("parent.siteUrl")}\"")
