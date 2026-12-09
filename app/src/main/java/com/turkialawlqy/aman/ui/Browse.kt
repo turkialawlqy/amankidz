@@ -117,6 +117,9 @@ private const val FAV = "fav"
 private const val EPG = "epg"
 private const val MINE = "mine"
 private const val SEARCH = "search"
+private const val CONT = "cont"
+private const val MATCHES = "matches"
+private const val YT = "yt"
 
 // ------------------------------------------------------------------ مكتبة الاشتراك (Xtream): قنوات / أفلام / مسلسلات
 // يمين: التصنيفات — يسار: المحتوى. كله من الاشتراك مباشرة، والأب يخفي اللي ما يبغاه من اللوحة.
@@ -583,7 +586,7 @@ fun HomeScreen(
     LaunchedEffect(tab) { BrowseMemory.tab = tab }
     val hasLib = libraries.isNotEmpty()
     val hasLive = hasLib || channels.isNotEmpty()
-    val valid = setOf(HOME, FAV, EPG) + (if (hasLive) setOf(LIVE) else emptySet()) +
+    val valid = (if (theme.glass) setOf(CONT, MATCHES, YT, LIVE, VOD, SERIES, SEARCH) else emptySet()) + setOf(HOME, FAV, EPG) + (if (hasLive) setOf(LIVE) else emptySet()) +
         (if (hasLib) setOf(VOD, SERIES, MINE, SEARCH) else emptySet()) + usedCats.map { it.id }
     if (tab !in valid) tab = HOME
     BackHandler(enabled = tab != HOME) { tab = HOME }
@@ -639,17 +642,82 @@ fun HomeScreen(
 
     androidx.compose.runtime.CompositionLocalProvider(androidx.compose.foundation.gestures.LocalBringIntoViewSpec provides TvScrollSpec) {
     if (theme.glass) {
-        // سينما: خلفية ضبابية من المحدد + تبويبات فوق داخل كبسولة زجاجية
-        // الرئيسية: البنر يملا الشاشة والتبويبات طافية فوقه — باقي الصفحات تبدأ تحت الشريط
-        Box(Modifier.fillMaxSize()) {
+        // سينما (مثل webOS): خلفية ضبابية من المحدد + شريط علوي عائم فيه التبويبات
+        var sanjoob by remember { mutableStateOf(false) }
+        var ytAdd by remember { mutableStateOf(false) }
+        var ytPin by remember { mutableStateOf(false) }
+        val metaScope = androidx.compose.runtime.rememberCoroutineScope()
+        val continueMeta by ResumeStore.continueWatching.collectAsState()
+        val resume by ResumeStore.progress.collectAsState()
+        fun thumbOf(m: VideoMeta): String? = m.thumb?.takeIf { it.isNotBlank() }
+            ?: items.firstOrNull { it.youtubeId == m.videoId }?.thumbnailUrl
+        fun playUpNext(list: List<VideoMeta>, i: Int) = playContinue(context, metaScope, items, list[i])
+        val noSub: @Composable (Modifier) -> Unit = { m ->
+            AtvEmptyState("📺", "لا يوجد اشتراك مضاف", "أضف اشتراك IPTV من الإعدادات (بالجوال أو يدوياً) وتظهر هنا القنوات والأفلام والمسلسلات.", m) {
+                AtvPill("إضافة اشتراك", onOpenSettings, Modifier.focusRequester(heroFocus), primary = true, height = 52)
+            }
+        }
+        val upNextShelf: (@Composable () -> Unit)? = if (continueMeta.isEmpty()) null else ({
+            HubSection("التالي")
+            LazyRow(Modifier.focusRestorer(), horizontalArrangement = Arrangement.spacedBy(28.dp), contentPadding = PaddingValues(vertical = 18.dp)) {
+                itemsIndexed(continueMeta.take(15), key = { _, m -> m.videoId }) { i, m ->
+                    UpNextCard(m, thumbOf(m), resume[m.videoId], if (m.sourceId?.startsWith("xs:") == true) "مسلسل" else "فيلم", 360.dp) {
+                        playUpNext(continueMeta, i)
+                    }
+                }
+            }
+        })
+        val glassBody: @Composable (Modifier) -> Unit = { m ->
+            when (tab) {
+                HOME -> when {
+                    hasLib -> HubHomePage(m, libraries, channels, heroFocus, upNextShelf) { xtDetail = it }
+                    top.isNotEmpty() -> myHome(m)
+                    else -> noSub(m)
+                }
+                CONT -> ContinuePage(m, items, heroFocus, ::thumbOf, ::playUpNext)
+                LIVE -> if (hasLib) LibraryTypePage(m, "live", libraries, channels, heroFocus) { xtDetail = it }
+                    else if (channels.isNotEmpty()) LivePage(m, channels, heroFocus) else noSub(m)
+                VOD -> if (hasLib || myMovies.isNotEmpty()) LibraryTypePage(m, "vod", libraries, channels, heroFocus, myMovies, onOpenCollection) { xtDetail = it } else noSub(m)
+                SERIES -> if (hasLib || mySeries.isNotEmpty()) LibraryTypePage(m, "series", libraries, channels, heroFocus, mySeries, onOpenCollection) { xtDetail = it } else noSub(m)
+                SEARCH -> if (hasLib) LibraryPage(m, libraries, channels, heroFocus, startSearch = true) { xtDetail = it } else noSub(m)
+                FAV -> HubFavoritesPage(m, items, libraries, heroFocus) { xtDetail = it }
+                MATCHES -> MatchesPage(m, heroFocus)
+                YT -> YouTubePage(m, heroFocus, onAdd = { if (com.turkialawlqy.aman.data.LocalStore.hasPin()) ytPin = true else ytAdd = true },
+                    onOpen = onOpenCollection, panel = if (!hasLib && top.isNotEmpty()) ({ myHome(Modifier.height(900.dp)) }) else null)
+                else -> body(m)
+            }
+        }
+        val tabs = listOf(
+            AtvTab(HOME, "الرئيسية") { tab = HOME },
+            AtvTab(CONT, "التالي", badge = continueMeta.size) { tab = CONT },
+            AtvTab(LIVE, "مباشر") { tab = LIVE },
+            AtvTab(VOD, "أفلام") { tab = VOD },
+            AtvTab(SERIES, "مسلسلات") { tab = SERIES },
+            AtvTab(FAV, "مكتبتي") { tab = FAV },
+            AtvTab(MATCHES, "مباريات") { tab = MATCHES },
+            AtvTab(YT, "يوتيوب") { tab = YT },
+        )
+        Box(Modifier.fillMaxSize().background(Color(0xFF0B0B0D))) {
             AmbientBackdrop()
-            body(Modifier.fillMaxSize().padding(top = if (tab == HOME && hasLib) 0.dp else 92.dp))
-            GlassTopBar(
-                nav = nav, tab = tab, profile = profile, remainingLabel = remainingLabel,
-                onSearch = if (hasLib) ({ tab = SEARCH }) else onSearch,
-                onSettings = onOpenSettings,
-                onProfile = onSwitchProfile,
+            glassBody(Modifier.fillMaxSize().padding(top = if (tab == HOME && hasLib) 0.dp else 100.dp))
+            AtvHeader(
+                tabs = tabs, current = tab, searchKey = SEARCH,
+                onSearch = { tab = SEARCH },
+                solid = !(tab == HOME && hasLib),
+                profile = profile, onProfile = onSwitchProfile,
+                onSanjoob = { sanjoob = true }, onSettings = onOpenSettings,
+                remainingLabel = remainingLabel,
             )
+        }
+        if (sanjoob) SanjoobDialog { sanjoob = false }
+        if (ytAdd) AddFromPhoneDialog { ytAdd = false }
+        if (ytPin) androidx.compose.ui.window.Dialog(onDismissRequest = { ytPin = false },
+            properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+            Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.85f)), contentAlignment = Alignment.Center) {
+                AtvPinPad("رمز ولي الأمر لإضافة محتوى", onDone = { p ->
+                    com.turkialawlqy.aman.data.LocalStore.checkPin(p).also { if (it) { ytPin = false; ytAdd = true } }
+                }, onCancel = { ytPin = false })
+            }
         }
     } else
     Row(Modifier.fillMaxSize().background(Hub.Bg)) {

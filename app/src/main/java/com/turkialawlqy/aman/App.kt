@@ -31,6 +31,8 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
         com.turkialawlqy.aman.offline.ImageStore.init(this)
         com.turkialawlqy.aman.player.ResumeStore.init(this)
         com.turkialawlqy.aman.player.FavoritesStore.init(this)
+        com.turkialawlqy.aman.link.YtLocal.init(this)
+        com.turkialawlqy.aman.data.LocalStore.init(this)
         com.turkialawlqy.aman.control.ProfileStore.init(this)
         com.turkialawlqy.aman.player.LiveStore.refresh()
         runCatching { com.turkialawlqy.aman.control.SeriesFollow.load() }

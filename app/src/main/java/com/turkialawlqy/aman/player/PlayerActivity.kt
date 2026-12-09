@@ -700,7 +700,9 @@ class PlayerActivity : ComponentActivity() {
             val hidden = source != null && !source.allows(videoId)
             // عناصر مكتبة الاشتراك (xv:/xe:) ما تكون في المحتوى — الأب يتحكم فيها من إخفاء التصنيفات
             val fromLibrary = id != null && (id.startsWith("xv:") || id.startsWith("xe:"))
-            !state.device.locked && !hidden && (id == null || fromLibrary || items.any { it.id == id })
+            // تبويب يوتيوب (روابط انضافت من الجوال بعد رمز ولي الأمر)
+            val ytLocal = com.turkialawlqy.aman.link.YtLocal.isLocalId(id) || com.turkialawlqy.aman.link.YtLocal.isLocalId(sourceItemId)
+            !state.device.locked && !hidden && (id == null || fromLibrary || ytLocal || items.any { it.id == id })
         }
         is TvState.Loading -> true
         else -> false

@@ -54,6 +54,9 @@ object ParentalRules {
             if (sleepAt > now) remaining += (sleepAt - now) / 1000
         }
 
+        // وقت المذاكرة / النوم (التطبيق المستقل)
+        com.turkialawlqy.aman.data.LocalStore.routineBlock(now)?.let { (t, m) -> return Status(true, t, m, reason = "hours") }
+
         // أيام الإجازة لها حدود وساعات خاصة (لو حددها الأب)
         val weekend = isWeekend(d, now)
         val useWeekendHours = weekend && minutesOf(d.weekendFrom) != null && minutesOf(d.weekendTo) != null

@@ -109,6 +109,15 @@ object ResumeStore {
         _continue.value = _continue.value.filterNot { it.videoId == videoId }
     }
 
+    /** يمسح كل أماكن التوقف (من الإعدادات) */
+    fun clearAll() {
+        if (!::prefs.isInitialized) return
+        prefs.edit().clear().apply()
+        metaPrefs.edit().clear().apply()
+        _progress.value = emptyMap()
+        _continue.value = emptyList()
+    }
+
     fun clear(videoId: String) {
         if (!::prefs.isInitialized) return
         prefs.edit().remove(key(videoId)).apply()

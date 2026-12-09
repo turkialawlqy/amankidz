@@ -16,6 +16,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.runtime.produceState
 import com.turkialawlqy.aman.control.ParentalRules
@@ -87,7 +89,7 @@ private fun AppRoot() {
     LaunchedEffect(state) {
         val s = state
         val current = openItem
-        if (current != null && (s !is TvState.Ready || s.device.locked || visible.none { it.id == current.id })) {
+        if (current != null && (s !is TvState.Ready || s.device.locked || (!com.turkialawlqy.aman.link.YtLocal.isLocalId(current.id) && visible.none { it.id == current.id }))) {
             openItem = null
         } else if (current != null && s is TvState.Ready) {
             // تحديث العنوان لو الأب عدّله
@@ -104,7 +106,8 @@ private fun AppRoot() {
     // رجوع من الصفحة الرئيسية: أول مرة يطلع من ملف الطفل، وبعدها يسأل "تطلع من التطبيق؟"
     // (مسجّل قبل الباقي عشان الشاشات المفتوحة — قائمة/بحث/إعدادات — تاخذ الأولوية)
     var exitAsk by remember { mutableStateOf(false) }
-    val homeLevel = !settingsOpen && openItem == null && !searchOpen && pinFor == null && !exitAsk && actor == null
+    var exitPin by remember { mutableStateOf(false) }
+    val homeLevel = !settingsOpen && openItem == null && !searchOpen && pinFor == null && !exitAsk && !exitPin && actor == null
     BackHandler(enabled = homeLevel) {
         val r = state as? TvState.Ready
         if (r != null && r.profiles.isNotEmpty() && r.profile(profileId) != null) ProfileStore.clear()
@@ -129,6 +132,11 @@ private fun AppRoot() {
         is TvState.Error -> MessageScreen("حدث خطأ", s.message, "إعادة المحاولة") { TvRepository.retry() }
         is TvState.Pairing -> PairingScreen(s.deviceCode, s.code, s.expiresAtMs)
         is TvState.Ready -> when {
+            // التطبيق المستقل: إعدادات محلية (الرمز يُطلب داخلها)
+            settingsOpen && com.turkialawlqy.aman.data.LocalStore.ENABLED -> {
+                val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+                AtvSettingsScreen(onBack = { closeSettings() }, onExit = { activity?.finish() })
+            }
             settingsOpen && settingsPin == null ->
                 PinScreen(s.device, onSuccess = { settingsPin = it }, onBack = { closeSettings() })
             settingsOpen -> SettingsScreen(settingsPin!!, s.device, onBack = { closeSettings() })
@@ -203,7 +211,24 @@ private fun AppRoot() {
     if (exitAsk) {
         val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
         BackHandler { exitAsk = false } // رجوع = "لا"
-        ExitScreen(onYes = { exitAsk = false; activity?.finish() }, onNo = { exitAsk = false })
+        ExitScreen(onYes = {
+            exitAsk = false
+            // الخروج يحتاج رمز ولي الأمر (لو مفعّل)
+            if (com.turkialawlqy.aman.data.LocalStore.ENABLED && com.turkialawlqy.aman.data.LocalStore.hasPin()) exitPin = true
+            else activity?.finish()
+        }, onNo = { exitAsk = false })
+    }
+    if (exitPin) {
+        val activity = androidx.compose.ui.platform.LocalContext.current as? android.app.Activity
+        BackHandler { exitPin = false }
+        androidx.compose.foundation.layout.Box(
+            androidx.compose.ui.Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.85f)),
+            contentAlignment = androidx.compose.ui.Alignment.Center,
+        ) {
+            AtvPinPad("أدخل رمز ولي الأمر للخروج", onDone = { p ->
+                com.turkialawlqy.aman.data.LocalStore.checkPin(p).also { if (it) { exitPin = false; activity?.finish() } }
+            }, onCancel = { exitPin = false })
+        }
     }
 
     // تحديث جديد جاهز: يسأل (ثبّت الآن / لاحقاً) — ما يثبّت بدون موافقة

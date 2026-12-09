@@ -109,10 +109,22 @@ object TvRepository {
                 }
             }
         }
-        retry()
+        if (LocalStore.ENABLED) startLocal() else retry()
+    }
+
+    /** التطبيق المستقل: الحالة من التخزين المحلي، وتتحدّث لحالها مع أي تغيير في الاشتراكات أو الإعدادات */
+    private fun startLocal() {
+        LocalStore.init(appContext)
+        scope.launch {
+            kotlinx.coroutines.flow.combine(LocalStore.sources, LocalStore.settings) { _, _ -> LocalStore.ready() }
+                .collect { _state.value = it }
+        }
+        // دخول مجهول بالخلفية (لفحص التحديثات فقط) — التطبيق يشتغل بدونه
+        scope.launch { runCatching { supabase.auth.awaitInitialization(); if (supabase.auth.currentUserOrNull() == null) supabase.auth.signInAnonymously() } }
     }
 
     fun retry() {
+        if (LocalStore.ENABLED) return
         if (_state.value !is TvState.Ready) {
             // فتح فوري: نعرض آخر نسخة محفوظة على طول، والجديد يوصل بعد ثواني بدون ما تنتظر
             val cached = runCatching { loadHome() }.getOrNull()?.takeIf { it.device.parentId != null }
@@ -315,6 +327,7 @@ object TvRepository {
 
     /** يعيد تحميل الجهاز والمحتوى (يُستدعى عند أي تغيير لحظي). */
     fun refresh() {
+        if (LocalStore.ENABLED) return
         scope.launch {
             refreshLock.withLock {
                 try {
@@ -419,7 +432,10 @@ object TvRepository {
     // ------------------------------------------------------------------ إعدادات التلفزيون (بالرمز)
 
     /** يرجع null لو صحيح، أو رسالة الخطأ */
-    suspend fun checkPin(pin: String): String? = try {
+    suspend fun checkPin(pin: String): String? = if (LocalStore.ENABLED) {
+        if (LocalStore.checkPin(pin)) null
+        else LocalStore.pinLockRemaining().takeIf { it > 0 }?.let { "محاولات خاطئة كثيرة — انتظر $it ثانية" } ?: "الرمز غير صحيح"
+    } else try {
         val ok = supabase.postgrest.rpc("device_check_pin", buildJsonObject { put("p_pin", pin) })
             .decodeAs<Boolean>()
         if (ok) null else "الرمز غير صحيح"
@@ -435,7 +451,10 @@ object TvRepository {
         autoDownload: Boolean,
         quality: Int,
         volumeId: String?,
-    ): Boolean = try {
+    ): Boolean = if (LocalStore.ENABLED) {
+        LocalStore.updateSettings { it.copy(saveWatched = saveWatched, autoDownload = autoDownload, downloadQuality = quality) }
+        true
+    } else try {
         supabase.postgrest.rpc("device_update_settings", buildJsonObject {
             put("p_pin", pin)
             put("p_save_watched", saveWatched)
@@ -458,7 +477,7 @@ object TvRepository {
         status: String?,
         offlineIds: List<String> = emptyList(),
     ) {
-        if (_state.value.let { it !is TvState.Ready || it.offline }) return
+        if (LocalStore.ENABLED || _state.value.let { it !is TvState.Ready || it.offline }) return
         try {
             supabase.postgrest.rpc("device_report_storage", buildJsonObject {
                 put("p_volumes", json.encodeToJsonElement(volumes))
@@ -474,7 +493,7 @@ object TvRepository {
 
     /** ما يُعرض الآن على التلفزيون (للريموت في لوحة الأهل) */
     suspend fun reportPlaying(now: kotlinx.serialization.json.JsonObject?) {
-        if (_state.value.let { it !is TvState.Ready || it.offline }) return
+        if (LocalStore.ENABLED || _state.value.let { it !is TvState.Ready || it.offline }) return
         try {
             supabase.postgrest.rpc("device_report_playing", buildJsonObject {
                 put("p_now", now ?: kotlinx.serialization.json.JsonNull)
@@ -486,6 +505,7 @@ object TvRepository {
 
     /** الطفل شاف رسالة الأب */
     suspend fun ackMessage(id: String) {
+        if (LocalStore.ENABLED) return
         try {
             supabase.postgrest.rpc("device_ack_message", buildJsonObject { put("p_id", id) })
         } catch (e: Exception) {
@@ -495,7 +515,7 @@ object TvRepository {
 
     /** تقدّم التحميل الحالي للأب (null = خلص/وقف) */
     suspend fun reportDownload(progress: kotlinx.serialization.json.JsonObject?) {
-        if (_state.value.let { it !is TvState.Ready || it.offline }) return
+        if (LocalStore.ENABLED || _state.value.let { it !is TvState.Ready || it.offline }) return
         try {
             supabase.postgrest.rpc("device_report_download", buildJsonObject {
                 put("p_progress", progress ?: kotlinx.serialization.json.JsonNull)
@@ -507,7 +527,7 @@ object TvRepository {
 
     /** يرسل محتوى قائمة/قناة للأب (عشان يقدر يخفي فيديوهات منها) */
     suspend fun reportCollection(itemId: String, entries: List<com.turkialawlqy.aman.yt.VideoEntry>): Boolean {
-        if (_state.value.let { it !is TvState.Ready || it.offline }) return false
+        if (LocalStore.ENABLED || _state.value.let { it !is TvState.Ready || it.offline }) return false
         return try {
             val arr = JsonArray(entries.mapNotNull { e ->
                 val id = com.turkialawlqy.aman.yt.VideoExtractor.videoIdOf(e.url) ?: return@mapNotNull null
@@ -540,7 +560,7 @@ object TvRepository {
         byProfile: Map<String, Long> = emptyMap(),
         eduBy: Map<String, Long> = emptyMap(),
     ): Boolean {
-        if (_state.value.let { it !is TvState.Ready || it.offline }) return false
+        if (LocalStore.ENABLED || _state.value.let { it !is TvState.Ready || it.offline }) return false
         return try {
             supabase.postgrest.rpc("device_log_watch", buildJsonObject {
                 put("p_entries", json.encodeToJsonElement(entries))
@@ -557,7 +577,18 @@ object TvRepository {
     }
 
     /** إجراء من ولي الأمر على التلفزيون (بالرمز): bonus | sleep | sleep_cancel */
-    suspend fun parentAction(pin: String, action: String, minutes: Int = 0): Boolean = try {
+    suspend fun parentAction(pin: String, action: String, minutes: Int = 0): Boolean = if (LocalStore.ENABLED) {
+        val today = com.turkialawlqy.aman.control.ParentalRules.today()
+        LocalStore.updateSettings { s ->
+            when (action) {
+                "bonus" -> s.copy(bonusMinutes = (if (s.bonusDay == today) s.bonusMinutes else 0) + minutes, bonusDay = today)
+                "sleep" -> s.copy(sleepAt = java.time.Instant.ofEpochMilli(System.currentTimeMillis() + minutes * 60_000L).toString())
+                "sleep_cancel" -> s.copy(sleepAt = null)
+                else -> s
+            }
+        }
+        true
+    } else try {
         supabase.postgrest.rpc("device_parent_action", buildJsonObject {
             put("p_pin", pin)
             put("p_action", action)

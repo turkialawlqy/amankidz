@@ -121,6 +121,8 @@ dependencies {
     implementation(libs.compose.material3)
     implementation(libs.coil.compose)
     implementation(libs.coil.okhttp)
+    // رمز QR (إضافة روابط يوتيوب والاشتراكات من الجوال)
+    implementation(libs.zxing.core)
 }
 
 // بناء نسخة release بدون مفتاح خاص = خطأ واضح (بدل APK غير موقّع أو بمفتاح التجربة)

@@ -288,6 +288,7 @@ internal fun HubHomePage(
     libraries: List<IptvSource>,
     myChannels: List<LiveChannel>,
     heroFocus: FocusRequester,
+    upNext: (@Composable () -> Unit)? = null,
     onDetail: (Pair<ContentItem, List<ContentItem>>) -> Unit,
 ) {
     val context = LocalContext.current
@@ -344,6 +345,7 @@ internal fun HubHomePage(
                     modifier = Modifier.focusRequester(heroFocus).clickable { })
             }
         }
+        if (upNext != null) item("next") { upNext() }
         val lr = liveRow
         if (!lr.isNullOrEmpty()) item("live") {
             HubSection("البث المباشر حالياً")
