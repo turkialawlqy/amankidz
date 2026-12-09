@@ -54,22 +54,35 @@ object InnertubeFallback {
         val userAgent: String,
         val embedded: Boolean = false,
         val usesPoToken: Boolean = false,
+        /** عملاء التلفزيون صاروا يحتاجون مشغّل tcl برقم STS من 8 خانات (yt-dlp: FORCE_STS_V8) */
+        val stsV8: Boolean = false,
+        val extraClient: Map<String, String> = emptyMap(),
     )
+
+    // نوع ملف المشغّل (base.js) حسب طول رقم STS — نفس yt-dlp (_PLAYER_JS_VARIANT_MAP)
+    private const val VARIANT_V5 = "tv-player-ias.vflset/tv-player-ias.js"
+    private const val VARIANT_V8 = "player_ias_tcl.vflset/en_US/base.js"
 
     private const val CHROME_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
     private const val SAFARI_UA =
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
 
-    // بالترتيب: نفس ما يسويه yt-dlp مع فيديوهات "محتوى الأطفال"
+    // بالترتيب: نفس ترتيب yt-dlp 2026.12.06 (tv_samsung أولاً، ثم عملاء التلفزيون بمشغّل tcl)
     private val CLIENTS = listOf(
-        Client("tv_downgraded", "TVHTML5", "5.20260707", 7, "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version"),
-        Client("web_embedded", "WEB_EMBEDDED_PLAYER", "2.20260708.00.00", 56, SAFARI_UA, embedded = true),
-        Client("web", "WEB", "2.20260708.00.00", 1, CHROME_UA, usesPoToken = true),
+        Client(
+            "tv_samsung", "TVHTML5", "5.20260707", 7,
+            "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+            extraClient = mapOf("deviceMake" to "Samsung", "deviceModel" to "UKS9800", "osName" to "Tizen", "osVersion" to "2.4.0"),
+        ),
+        Client("tv_downgraded", "TVHTML5", "5.20260707", 7, "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version", stsV8 = true),
         Client(
             "tv", "TVHTML5", "7.20260707.07.00", 7,
             "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+            stsV8 = true,
         ),
+        Client("web_embedded", "WEB_EMBEDDED_PLAYER", "2.20260708.00.00", 56, SAFARI_UA, embedded = true),
+        Client("web", "WEB", "2.20260708.00.00", 1, CHROME_UA, usesPoToken = true),
     )
 
     // جلسة بكوكيز يوتيوب (مثل المتصفح) — بدونها يرد يوتيوب "يجب إعادة تحميل الصفحة"
@@ -106,22 +119,26 @@ object InnertubeFallback {
 
     private val json = Json { ignoreUnknownKeys = true }
     private val lock = Mutex()
-    private var playerId: String? = null
-    private var playerJs: String? = null
-    private var sts: Int? = null
-    private var playerFetchedAt = 0L
+    private data class Player(val id: String, val variant: String, val js: String, val sts: Int?, val fetchedAt: Long)
+    private val players = mutableMapOf<String, Player>() // variant → آخر مشغّل
+    private var latestPlayerId: String? = null
+    private var latestPlayerAt = 0L
     private var visitorData: String? = null
     private var visitorFetchedAt = 0L
 
     suspend fun extract(videoId: String, maxHeight: Int, cacheableOnly: Boolean): Result =
         withContext(Dispatchers.IO) {
             val session = loadSession(videoId)
-            val (pid, js, playerSts) = loadPlayer(session.playerId)
-            val signatureTs = session.sts ?: playerSts
             val errors = mutableListOf<String>()
 
             for (client in CLIENTS) {
                 try {
+                    // كل عميل له نوع مشغّل ورقم STS خاص فيه. لو اختلف الرقم عن المشغّل
+                    // يرد يوتيوب بروابط ما تشتغل (403) أو ما نقدر نحل تحدياتها.
+                    val variant = if (client.stsV8) VARIANT_V8 else VARIANT_V5
+                    val player = loadPlayer(session.playerId, variant)
+                    val sessionSts = session.sts?.takeIf { (it >= 10_000_000) == client.stsV8 }
+                    val signatureTs = player.sts ?: sessionSts
                     var visitor = session.visitorData ?: loadVisitorData()
                     var pot: org.schabi.newpipe.extractor.services.youtube.PoTokenResult? = null
                     var flags: String? = null
@@ -138,7 +155,10 @@ object InnertubeFallback {
                         errors += "${client.key}: $status ${response.obj("playabilityStatus")?.str("reason") ?: ""}"
                         continue
                     }
-                    val result = buildResult(videoId, response, pid, js, maxHeight, cacheableOnly, pot?.streamingDataPoToken)
+                    val result = buildResult(
+                        videoId, response, "${player.id}/${client.stsV8}", player.js,
+                        maxHeight, cacheableOnly, pot?.streamingDataPoToken,
+                    )
                     Log.i(TAG, "$videoId played via ${client.key}")
                     return@withContext result
                 } catch (e: Exception) {
@@ -226,33 +246,37 @@ object InnertubeFallback {
 
     // ------------------------------------------------------------------ المشغّل (base.js)
 
-    private suspend fun loadPlayer(preferredId: String?): Triple<String, String, Int?> = lock.withLock {
-        val fresh = System.currentTimeMillis() - playerFetchedAt < 6 * 60 * 60 * 1000L
-        if (playerId != null && playerJs != null && (preferredId == null || preferredId == playerId) && fresh) {
-            return@withLock Triple(playerId!!, playerJs!!, sts)
-        }
+    private suspend fun loadPlayer(preferredId: String?, variant: String): Player = lock.withLock {
+        val cached = players[variant]
+        val fresh = cached != null && System.currentTimeMillis() - cached.fetchedAt < 6 * 60 * 60 * 1000L
+        if (cached != null && fresh && (preferredId == null || preferredId == cached.id)) return@withLock cached
 
-        val id = preferredId ?: run {
+        val recentId = latestPlayerId?.takeIf { System.currentTimeMillis() - latestPlayerAt < 6 * 60 * 60 * 1000L }
+        val id = preferredId ?: recentId ?: run {
             val iframe = get("https://www.youtube.com/iframe_api", NewPipeDownloader.USER_AGENT)
             Regex("""player\\?/([0-9a-fA-F]{8})\\?/""").find(iframe)?.groupValues?.get(1)
                 ?: throw IllegalStateException("player id not found")
         }
+        if (id != latestPlayerId) { latestPlayerId = id; latestPlayerAt = System.currentTimeMillis() }
 
-        val cacheFile = File(App.instance.cacheDir, "yt-player-$id.js")
+        val tag = if (variant == VARIANT_V8) "tcl" else "tv"
+        val cacheFile = File(App.instance.cacheDir, "yt-player-$id-$tag.js")
         val js = if (cacheFile.exists() && cacheFile.length() > 100_000) {
             cacheFile.readText()
         } else {
-            get("https://www.youtube.com/s/player/$id/player_ias.vflset/en_US/base.js", NewPipeDownloader.USER_AGENT)
+            get("https://www.youtube.com/s/player/$id/$variant", NewPipeDownloader.USER_AGENT)
                 .also {
-                    App.instance.cacheDir.listFiles { f -> f.name.startsWith("yt-player-") }?.forEach { it.delete() }
+                    App.instance.cacheDir.listFiles { f -> f.name.startsWith("yt-player-") && f.name.endsWith("-$tag.js") }
+                        ?.forEach { f -> f.delete() }
+                    App.instance.cacheDir.listFiles { f -> f.name.matches(Regex("yt-player-[0-9a-fA-F]{8}\\.js")) }
+                        ?.forEach { f -> f.delete() } // ملفات الإصدار القديم
                     cacheFile.writeText(it)
                 }
         }
-        val signatureTs = Regex("""(?:signatureTimestamp|sts)\s*:\s*([0-9]{5})""").find(js)?.groupValues?.get(1)?.toIntOrNull()
+        // رقم STS صار ممكن يكون 8 خانات (مشغّلات tcl) — النسخة القديمة كانت تقرأ أول 5 بس
+        val signatureTs = Regex("""(?:signatureTimestamp|sts)\s*:\s*([0-9]{5,8})""").find(js)?.groupValues?.get(1)?.toIntOrNull()
 
-        playerId = id; playerJs = js; sts = signatureTs
-        playerFetchedAt = System.currentTimeMillis()
-        Triple(id, js, signatureTs)
+        Player(id, variant, js, signatureTs, System.currentTimeMillis()).also { players[variant] = it }
     }
 
     private fun loadVisitorData(): String? {
@@ -296,6 +320,7 @@ object InnertubeFallback {
                     put("hl", "ar")
                     put("gl", "SA")
                     put("userAgent", client.userAgent)
+                    client.extraClient.forEach { (k, v) -> put(k, v) }
                     if (visitor != null) put("visitorData", visitor)
                 }
                 if (client.embedded) putJsonObject("thirdParty") { put("embedUrl", "https://www.reddit.com/") }

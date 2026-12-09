@@ -29,6 +29,11 @@ object VideoExtractor {
     /** فيديوهات عرفنا إنها تحتاج الطريقة البديلة (نتخطى NewPipe لها) */
     private val needsFallback = Collections.synchronizedSet(mutableSetOf<String>())
 
+    /** لو فشلت NewPipe مرتين متتاليتين نتخطاها مؤقتاً لكل الفيديوهات (يوفر ثواني انتظار مع كل فيديو) */
+    @Volatile private var newPipeFailures = 0
+    @Volatile private var skipNewPipeUntil = 0L
+    private const val NEWPIPE_COOLDOWN_MS = 30 * 60 * 1000L
+
     /**
      * @param preferCacheable حاول تختار مسارات قابلة للحفظ
      * @param requireCacheable لازم تكون قابلة للحفظ (للتحميل)
@@ -50,7 +55,8 @@ object VideoExtractor {
         val videoId = videoIdOf(url)
         var newPipeError: Exception? = null
 
-        if (videoId == null || videoId !in needsFallback) {
+        val newPipeDown = videoId != null && System.currentTimeMillis() < skipNewPipeUntil
+        if (videoId == null || (videoId !in needsFallback && !newPipeDown)) {
             try {
                 val info = StreamInfo.getInfo(ServiceList.YouTube, url)
                 val media = when {
@@ -59,6 +65,7 @@ object VideoExtractor {
                         .getOrElse { StreamResolver.prepare(info, maxHeight) }
                     else -> StreamResolver.prepare(info, maxHeight)
                 }
+                newPipeFailures = 0
                 return@withContext Extracted(
                     videoId = media.videoId,
                     title = info.name ?: "",
@@ -71,6 +78,10 @@ object VideoExtractor {
             } catch (e: Exception) {
                 Log.w(TAG, "NewPipe failed for $url, trying fallback", e)
                 newPipeError = e
+                if (++newPipeFailures >= 2) {
+                    skipNewPipeUntil = System.currentTimeMillis() + NEWPIPE_COOLDOWN_MS
+                    newPipeFailures = 0
+                }
             }
         }
 

@@ -39,7 +39,7 @@ object JsChallengeSolver {
     private val inputs = ConcurrentHashMap<Int, String>()
     private val results = ConcurrentHashMap<Int, CompletableDeferred<String>>()
     private val ids = AtomicInteger()
-    private val preprocessed = ConcurrentHashMap<String, String>() // playerId → كود مُجهّز
+    private val preprocessed = ConcurrentHashMap<String, String>() // playerId/variant → كود مُجهّز
     private val initLock = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -50,11 +50,20 @@ object JsChallengeSolver {
         """
         try { Object.defineProperty(self, 'location', { value: self.location, writable: true, configurable: true }); } catch (e) {}
         $lib
-        Object.assign(globalThis, lib);
+        // ejs >= 0.9: السكربت الأساسي يطلب المكتبات بـ require() ويصدّر الدالة كـ jsc.default (نفس yt-dlp)
+        function require(name) {
+          var result = ((lib && lib.lib) || lib)[name];
+          if (!result) throw new Error('Missing library: ' + name);
+          return result;
+        }
+        if (typeof structuredClone !== 'function') {
+          self.structuredClone = function (x) { return JSON.parse(JSON.stringify(x)); };
+        }
         $core
+        var solveFn = (typeof jsc === 'function') ? jsc : jsc.default;
         self.onmessage = function (e) {
           var out;
-          try { out = JSON.stringify(jsc(JSON.parse(e.data.input))); }
+          try { out = JSON.stringify(solveFn(JSON.parse(e.data.input))); }
           catch (err) { out = JSON.stringify({ type: 'error', error: String((err && err.stack) || err) }); }
           self.postMessage({ id: e.data.id, out: out });
         };
@@ -111,7 +120,7 @@ object JsChallengeSolver {
     }
 
     /**
-     * @param playerId معرّف مشغّل يوتيوب (لتخزين النسخة المجهّزة)
+     * @param playerId معرّف مشغّل يوتيوب مع نوعه، مثل 1a2b3c4d/tcl (لتخزين النسخة المجهّزة)
      * @param playerJs كود base.js
      */
     suspend fun solve(playerId: String, playerJs: String, n: List<String>, sig: List<String>): Solved {
