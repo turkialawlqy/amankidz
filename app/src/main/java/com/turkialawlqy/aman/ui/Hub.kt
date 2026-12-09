@@ -404,7 +404,7 @@ private fun HubPoster(x: XtreamLibrary.Entry, row: String, busy: Boolean, librar
 }
 
 @Composable
-private fun HubSection(title: String) {
+internal fun HubSection(title: String) {
     Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 22.dp, bottom = 8.dp))
 }
 
