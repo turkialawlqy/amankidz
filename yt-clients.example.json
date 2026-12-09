@@ -1,0 +1,30 @@
+{
+  "variantV5": "tv-player-ias.vflset/tv-player-ias.js",
+  "variantV8": "player_ias_tcl.vflset/en_US/base.js",
+  "clients": [
+    {
+      "key": "tv_samsung", "name": "TVHTML5", "version": "5.20260707", "id": 7,
+      "userAgent": "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
+      "extraClient": { "deviceMake": "Samsung", "deviceModel": "UKS9800", "osName": "Tizen", "osVersion": "2.4.0" }
+    },
+    {
+      "key": "tv_downgraded", "name": "TVHTML5", "version": "5.20260707", "id": 7,
+      "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/Version", "stsV8": true
+    },
+    {
+      "key": "tv", "name": "TVHTML5", "version": "7.20260707.07.00", "id": 7,
+      "userAgent": "Mozilla/5.0 (ChromiumStylePlatform) Cobalt/25.lts.30.1034943-gold (unlike Gecko), Unknown_TV_Unknown_0/Unknown (Unknown, Unknown)",
+      "stsV8": true
+    },
+    {
+      "key": "web_embedded", "name": "WEB_EMBEDDED_PLAYER", "version": "2.20260708.00.00", "id": 56,
+      "userAgent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)",
+      "embedded": true
+    },
+    {
+      "key": "web", "name": "WEB", "version": "2.20260708.00.00", "id": 1,
+      "userAgent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36",
+      "usesPoToken": true
+    }
+  ]
+}

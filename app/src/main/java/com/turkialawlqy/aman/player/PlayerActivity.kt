@@ -201,7 +201,10 @@ class PlayerActivity : ComponentActivity() {
                     checkRules()
                     playAt(index + 1) // لو خلص الوقت يقفل (إلا لو التالي تعليمي)
                 }
-                if (state == Player.STATE_READY) messageView.visibility = View.GONE
+                if (state == Player.STATE_READY) {
+                    messageView.visibility = View.GONE
+                    readyAt = android.os.SystemClock.elapsedRealtime()
+                }
             }
 
             override fun onPlayerError(error: PlaybackException) {
@@ -216,6 +219,8 @@ class PlayerActivity : ComponentActivity() {
                     lifecycleScope.launch { delay(if (code == 403 || code == 401) 6000 else 800); playAt(index) }
                     return
                 }
+                // يوتيوب: الرابط انتهت صلاحيته أو انرفض وسط التشغيل → نجيب رابط جديد ونكمل من نفس الثانية
+                if (retryYoutube(error)) return
                 val msg = "تعذر تشغيل هذا الفيديو\n" + PlayErrors.reason(error) + details(error)
                 showMessage(msg)
                 com.turkialawlqy.aman.control.CrashReporter.report("تعذر تشغيل «$currentTitle»: ${PlayErrors.reason(error)}",
@@ -504,9 +509,32 @@ class PlayerActivity : ComponentActivity() {
     /** كم مرة جربنا هويات المشغّل لفيديو الاشتراك الحالي */
     private var xtTry = 0
     private var xtTryIndex = -1
+    private var ytRetry = 0
+    private var readyAt = 0L
 
-    private fun playAt(i: Int) {
+    /** فيديو يوتيوب وقف بخطأ شبكة/رابط: نعيد الجلب (بعميل ثاني) ونكمل من مكانه — مرتين بالكثير */
+    private fun retryYoutube(error: PlaybackException): Boolean {
+        val url = urls.getOrNull(index) ?: return false
+        val vid = currentVideoId ?: return false
+        if (!com.turkialawlqy.aman.yt.VideoExtractor.isYoutube(url)) return false
+        if (OfflineStore.entry(vid)?.complete == true) return false
+        if (!isOnline()) return false
+        // اشتغل فترة طويلة بعد آخر محاولة → نعتبرها مشكلة جديدة
+        if (readyAt > 0 && android.os.SystemClock.elapsedRealtime() - readyAt > 2 * 60_000L) ytRetry = 0
+        if (ytRetry >= 2) return false
+        ytRetry++
+        val pos = player.currentPosition
+        val dur = player.duration.coerceAtLeast(0)
+        if (pos > 0) ResumeStore.save(vid, pos, dur)
+        Log.w(TAG, "youtube playback error at ${pos}ms — re-extracting (attempt $ytRetry)", error)
+        showMessage("يعيد المحاولة…")
+        lifecycleScope.launch { delay(1500); playAt(index, keepRetry = true) }
+        return true
+    }
+
+    private fun playAt(i: Int, keepRetry: Boolean = false) {
         if (i != xtTryIndex) { xtTry = 0; xtTryIndex = i }
+        if (!keepRetry) ytRetry = 0
         if (i >= urls.size) {
             finish(); return
         }
@@ -623,7 +651,7 @@ class PlayerActivity : ComponentActivity() {
         val save = device?.saveWatched == true
         val maxHeight = device?.playbackMaxHeight ?: 1080
         // NewPipe أولاً، ولو رفض يوتيوب (محتوى الأطفال مثلاً) → الطريقة البديلة
-        val extracted = VideoExtractor.extract(url, maxHeight, preferCacheable = save)
+        val extracted = VideoExtractor.extract(url, maxHeight, preferCacheable = save, retryAttempt = ytRetry)
         val media = extracted.media
         currentTitle = extracted.title
         currentThumb = extracted.thumbnail

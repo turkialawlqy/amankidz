@@ -60,8 +60,10 @@ object InnertubeFallback {
     )
 
     // نوع ملف المشغّل (base.js) حسب طول رقم STS — نفس yt-dlp (_PLAYER_JS_VARIANT_MAP)
-    private const val VARIANT_V5 = "tv-player-ias.vflset/tv-player-ias.js"
-    private const val VARIANT_V8 = "player_ias_tcl.vflset/en_US/base.js"
+    private const val DEFAULT_VARIANT_V5 = "tv-player-ias.vflset/tv-player-ias.js"
+    private const val DEFAULT_VARIANT_V8 = "player_ias_tcl.vflset/en_US/base.js"
+    private val VARIANT_V5 get() = YtRemoteConfig.variantV5() ?: DEFAULT_VARIANT_V5
+    private val VARIANT_V8 get() = YtRemoteConfig.variantV8() ?: DEFAULT_VARIANT_V8
 
     private const val CHROME_UA =
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36"
@@ -69,7 +71,7 @@ object InnertubeFallback {
         "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.5 Safari/605.1.15,gzip(gfe)"
 
     // بالترتيب: نفس ترتيب yt-dlp 2026.12.06 (tv_samsung أولاً، ثم عملاء التلفزيون بمشغّل tcl)
-    private val CLIENTS = listOf(
+    private val DEFAULT_CLIENTS = listOf(
         Client(
             "tv_samsung", "TVHTML5", "5.20260707", 7,
             "Mozilla/5.0 (SMART-TV; Linux; Tizen 2.4.0) AppleWebKit/538.1 (KHTML, like Gecko) Version/2.4.0 TV Safari/538.1",
@@ -84,6 +86,15 @@ object InnertubeFallback {
         Client("web_embedded", "WEB_EMBEDDED_PLAYER", "2.20260708.00.00", 56, SAFARI_UA, embedded = true),
         Client("web", "WEB", "2.20260708.00.00", 1, CHROME_UA, usesPoToken = true),
     )
+
+    /** القائمة من yt-clients.json (لو موجود) وإلا المدمجة — تتحدّث بدون APK جديد */
+    private val CLIENTS: List<Client>
+        get() = YtRemoteConfig.clients()?.map {
+            Client(it.key, it.name, it.version, it.id, it.userAgent, it.embedded, it.usesPoToken, it.stsV8, it.extraClient)
+        } ?: DEFAULT_CLIENTS
+
+    /** آخر عميل نجح: نبدأ فيه المرة الجاية (أسرع، وأقل طلبات ليوتيوب) */
+    @Volatile private var lastGoodClient: String? = null
 
     // جلسة بكوكيز يوتيوب (مثل المتصفح) — بدونها يرد يوتيوب "يجب إعادة تحميل الصفحة"
     private val cookieStore = java.util.concurrent.ConcurrentHashMap<String, okhttp3.Cookie>()
@@ -131,7 +142,14 @@ object InnertubeFallback {
             val session = loadSession(videoId)
             val errors = mutableListOf<String>()
 
-            for (client in CLIENTS) {
+            val clients = CLIENTS.let { all ->
+                val good = all.firstOrNull { it.key == lastGoodClient }
+                val ordered = if (good != null) listOf(good) + (all - good) else all
+                // بعد خطأ تشغيل (403 وسط الفيديو) نبدأ من العميل اللي بعده
+                val skip = skipClients.remove(videoId) ?: 0
+                if (skip > 0 && ordered.size > 1) ordered.drop(skip % ordered.size) + ordered.take(skip % ordered.size) else ordered
+            }
+            for (client in clients) {
                 try {
                     // كل عميل له نوع مشغّل ورقم STS خاص فيه. لو اختلف الرقم عن المشغّل
                     // يرد يوتيوب بروابط ما تشتغل (403) أو ما نقدر نحل تحدياتها.
@@ -160,14 +178,25 @@ object InnertubeFallback {
                         maxHeight, cacheableOnly, pot?.streamingDataPoToken,
                     )
                     Log.i(TAG, "$videoId played via ${client.key}")
+                    lastGoodClient = client.key
                     return@withContext result
                 } catch (e: Exception) {
                     errors += "${client.key}: ${e.message}"
                     Log.w(TAG, "client ${client.key} failed for $videoId", e)
                 }
             }
+            YtRemoteConfig.refreshSoon() // يمكن يوتيوب غيّر شي: نجيب آخر سكربت/إعدادات
+            lastGoodClient = null
             throw IllegalStateException("Fallback failed: ${errors.joinToString(" | ")}")
         }
+
+    private val skipClients = java.util.concurrent.ConcurrentHashMap<String, Int>()
+
+    /** الفيديو وقف وسط التشغيل (الرابط انرفض) → المرة الجاية نجرب عميل ثاني */
+    fun rotateClient(videoId: String, attempt: Int) {
+        skipClients[videoId] = attempt
+        if (attempt >= 1) lastGoodClient = null
+    }
 
     // ------------------------------------------------------------------ الجلسة (صفحة الفيديو)
 
@@ -259,7 +288,7 @@ object InnertubeFallback {
         }
         if (id != latestPlayerId) { latestPlayerId = id; latestPlayerAt = System.currentTimeMillis() }
 
-        val tag = if (variant == VARIANT_V8) "tcl" else "tv"
+        val tag = Integer.toHexString(variant.hashCode()) // ملف كاش لكل نوع مشغّل
         val cacheFile = File(App.instance.cacheDir, "yt-player-$id-$tag.js")
         val js = if (cacheFile.exists() && cacheFile.length() > 100_000) {
             cacheFile.readText()

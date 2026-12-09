@@ -25,6 +25,8 @@ class App : Application(), coil3.SingletonImageLoader.Factory {
         // استخراج يوتيوب مباشرة من الجهاز (بدون API key وبدون إعلانات)
         NewPipe.init(NewPipeDownloader, Localization("ar", "SA"), ContentCountry("SA"))
         YoutubeStreamExtractor.setPoTokenProvider(PoTokenProviderImpl)
+        // سكربت حل تحديات يوتيوب + قائمة العملاء: تتحدّث تلقائياً بدون APK جديد
+        com.turkialawlqy.aman.yt.YtRemoteConfig.init()
 
         com.turkialawlqy.aman.ui.AppThemes.init(this)
         OfflineStore.init(this)

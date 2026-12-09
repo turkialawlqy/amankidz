@@ -43,6 +43,8 @@ object VideoExtractor {
         maxHeight: Int,
         preferCacheable: Boolean = false,
         requireCacheable: Boolean = false,
+        /** 0 = أول مرة. 1+ = الفيديو وقف وسط التشغيل ونعيد الجلب بطريقة ثانية */
+        retryAttempt: Int = 0,
     ): Extracted = withContext(Dispatchers.IO) {
         // فيديو أرسله الأهل من تيليجرام
         if (TgMedia.isTg(url)) return@withContext TgMedia.extract(url)
@@ -56,7 +58,8 @@ object VideoExtractor {
         var newPipeError: Exception? = null
 
         val newPipeDown = videoId != null && System.currentTimeMillis() < skipNewPipeUntil
-        if (videoId == null || (videoId !in needsFallback && !newPipeDown)) {
+        if (videoId != null && retryAttempt > 0) InnertubeFallback.rotateClient(videoId, retryAttempt - 1)
+        if (videoId == null || (videoId !in needsFallback && !newPipeDown && retryAttempt == 0)) {
             try {
                 val info = StreamInfo.getInfo(ServiceList.YouTube, url)
                 val media = when {
@@ -115,6 +118,10 @@ object VideoExtractor {
     /** فيديو محفوظ عندنا (تيليجرام أو مرفوع من اللوحة) — دايم يتحمّل على التلفزيون */
     fun isHosted(videoId: String?) = videoId != null &&
         (videoId.startsWith(TgMedia.ID_PREFIX) || videoId.startsWith(UpMedia.ID_PREFIX))
+
+    /** رابط يوتيوب حقيقي (مو تيليجرام/مرفوع/فلاشة/اشتراك) */
+    fun isYoutube(url: String): Boolean = !XtMedia.isXt(url) && !TgMedia.isTg(url) && !UpMedia.isUp(url) &&
+        !com.turkialawlqy.aman.offline.LocalMedia.isLocal(url)
 
     fun videoIdOf(url: String): String? = if (XtMedia.isXt(url)) XtMedia.videoIdOf(url)
     else if (TgMedia.isTg(url)) TgMedia.videoIdOf(url)
